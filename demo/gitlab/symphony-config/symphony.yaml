@@ -85,6 +85,13 @@ providers:
         # Proxy de socket (docker-compose.yml) : pas de socket Docker monté
         # dans Symphony
         socket: tcp://docker-proxy:2375
+        # Services exposés par Traefik (docker-compose.yml), à
+        # http://<service>-<env>.localhost:<DOCKER_HTTP_PORT>, sans port publié
+        traefik_domain: localhost
+        traefik_network: symphony-demo_default
+        traefik_entrypoints: web
+        traefik_tls: "false"
+        traefik_port: ${DOCKER_HTTP_PORT}
 
     # k8s:début — retiré par up.sh --no-k8s (supprimer un projet passe par
     # chaque runtime : un runtime injoignable la bloquerait)

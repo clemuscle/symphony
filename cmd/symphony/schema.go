@@ -34,7 +34,9 @@ var schemas = map[string]map[string]providerSchema{
 		"ghcr":            {optional: []string{"owner"}, oneOf: []string{"token", "scm_ref"}},
 	},
 	"runtime": {
-		"docker": {optional: []string{"socket", "health_timeout", "metrics", "logs"}},
+		"docker": {optional: []string{"socket", "health_timeout", "metrics", "logs",
+			"tls_ca", "tls_cert", "tls_key", "public_host",
+			"traefik_domain", "traefik_network", "traefik_entrypoints", "traefik_tls", "traefik_certresolver", "traefik_port"}},
 		"argocd": {
 			required: []string{"url", "token", "repo", "repo_url"},
 			optional: []string{"scm_ref", "insecure", "branch", "path", "project", "cluster",

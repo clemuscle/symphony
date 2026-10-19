@@ -3,7 +3,7 @@
 Les versions suivent [ROADMAP.md](ROADMAP.md). Chaque version publiée a son tag `vX.Y` et son
 image `ghcr.io/clemuscle/symphony:X.Y`.
 
-## v0.16 — Exploiter ses services (en cours)
+## v0.16 — Exploiter ses services
 
 ### Ajouté
 - **Secrets en self-service** (section `app_secrets`) : l'équipe d'un projet écrit,
@@ -33,6 +33,16 @@ image `ghcr.io/clemuscle/symphony:X.Y`.
   `/healthz` ni `/metrics`.
 - Démo : Prometheus, Loki et Alloy dans k3s ; la variante `api-rest-python-github` est
   alignée sur la stack officielle.
+- **Runtime Docker pour la production** : hôte distant par l'API Docker en TLS mutuel
+  (`socket: tcp://<hôte>:2376`, `tls_ca`, `tls_cert`, `tls_key` en `secret://`) ;
+  `public_host` pour les URL ; services exposés par le Traefik de l'hôte
+  (`traefik_domain`, `traefik_network`, `traefik_entrypoints`, `traefik_tls`,
+  `traefik_certresolver`, `traefik_port`) : Symphony pose les labels de routage, ne
+  publie plus de port, et l'URL devient `https://<projet>-<env>.<domaine>`. Un runtime
+  par hôte. CI : déploiement sur un `docker:dind` en `--tlsverify`.
+- Démo : Traefik devant le runtime `docker-local` (avec son propre proxy de socket, en
+  lecture seule) ; les services Docker répondent à
+  `http://<projet>-<env>.localhost:8082` (`DOCKER_HTTP_PORT`).
 
 
 ### Ajouté

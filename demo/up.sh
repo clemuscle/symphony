@@ -28,7 +28,7 @@
 #   Slack (approbations, déploiements) ; sans lui, la cloche de Symphony.
 # Ports réglables : GITLAB_PORT=18929 REGISTRY_PORT=15050 GITLAB_SSH_PORT=12224 \
 #   SYMPHONY_PORT=18080 KEYCLOAK_PORT=18180 VAULT_PORT=18200 K8S_HTTP_PORT=18081 \
-#   ARGOCD_PORT=18088 K8S_API_PORT=16443 ./demo/up.sh
+#   ARGOCD_PORT=18088 K8S_API_PORT=16443 DOCKER_HTTP_PORT=18082 ./demo/up.sh
 # Arrêt : ./demo/down.sh
 
 set -euo pipefail
@@ -65,6 +65,7 @@ SYMPHONY_PORT=${SYMPHONY_PORT:-$(saved SYMPHONY_PORT)}; SYMPHONY_PORT=${SYMPHONY
 KEYCLOAK_PORT=${KEYCLOAK_PORT:-$(saved KEYCLOAK_PORT)}; KEYCLOAK_PORT=${KEYCLOAK_PORT:-8180}
 VAULT_PORT=${VAULT_PORT:-$(saved VAULT_PORT)}; VAULT_PORT=${VAULT_PORT:-8200}
 K8S_HTTP_PORT=${K8S_HTTP_PORT:-$(saved K8S_HTTP_PORT)}; K8S_HTTP_PORT=${K8S_HTTP_PORT:-8081}
+DOCKER_HTTP_PORT=${DOCKER_HTTP_PORT:-$(saved DOCKER_HTTP_PORT)}; DOCKER_HTTP_PORT=${DOCKER_HTTP_PORT:-8082}
 ARGOCD_PORT=${ARGOCD_PORT:-$(saved ARGOCD_PORT)}; ARGOCD_PORT=${ARGOCD_PORT:-8088}
 K8S_API_PORT=${K8S_API_PORT:-$(saved K8S_API_PORT)}; K8S_API_PORT=${K8S_API_PORT:-6443}
 SYMPHONY_IMAGE=${SYMPHONY_IMAGE:-$(saved SYMPHONY_IMAGE)}; SYMPHONY_IMAGE=${SYMPHONY_IMAGE:-ghcr.io/clemuscle/symphony:latest}
@@ -102,6 +103,7 @@ SYMPHONY_PORT=${SYMPHONY_PORT}
 KEYCLOAK_PORT=${KEYCLOAK_PORT}
 VAULT_PORT=${VAULT_PORT}
 K8S_HTTP_PORT=${K8S_HTTP_PORT}
+DOCKER_HTTP_PORT=${DOCKER_HTTP_PORT}
 ARGOCD_PORT=${ARGOCD_PORT}
 K8S_API_PORT=${K8S_API_PORT}
 SYMPHONY_IMAGE=${SYMPHONY_IMAGE}
@@ -142,7 +144,7 @@ fi
 # Un port pris par autre chose que la démo elle-même = conflit
 running=$($COMPOSE ps --services --status running 2>/dev/null || true)
 if [ -z "$running" ] && command -v ss >/dev/null 2>&1; then
-  vars="GITLAB_PORT REGISTRY_PORT GITLAB_SSH_PORT SYMPHONY_PORT KEYCLOAK_PORT VAULT_PORT"
+  vars="GITLAB_PORT REGISTRY_PORT GITLAB_SSH_PORT SYMPHONY_PORT KEYCLOAK_PORT VAULT_PORT DOCKER_HTTP_PORT"
   [ "$K8S" = true ] && vars="$vars K8S_HTTP_PORT ARGOCD_PORT K8S_API_PORT"
   for v in $vars; do
     p=${!v}
@@ -751,6 +753,7 @@ if [ "$K8S" = true ]; then
 EOF
 fi
 cat <<EOF
+  Services   http://<service>-<env>.localhost:$DOCKER_HTTP_PORT   (runtime docker-local, Traefik)
   Métriques  $SYMPHONY_URL/metrics
 
   Scénario : demo/SCENARIO.md      Arrêt : ./demo/down.sh

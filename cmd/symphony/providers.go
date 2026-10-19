@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/clemuscle/symphony/internal/config"
@@ -196,13 +198,53 @@ func newNotifications(def config.ProviderDef) (provider.NotificationProvider, er
 }
 
 // newDocker crée le runtime Docker. health_timeout : attente maximale du
-// HEALTHCHECK de l'image à la bascule (durée Go, défaut 2m).
+// HEALTHCHECK de l'image à la bascule (durée Go, défaut 2m). Hôte distant :
+// socket tcp://<hôte>:2376 avec tls_ca, tls_cert et tls_key ; public_host :
+// l'hôte des URL ; traefik_* : services exposés par le Traefik de l'hôte.
 func newDocker(def config.ProviderDef) (*dockerrt.Provider, error) {
-	socket := def.Config["socket"]
+	c := def.Config
+	socket := c["socket"]
 	if socket == "" {
 		socket = "/var/run/docker.sock"
 	}
-	rt := dockerrt.New(def.ID, socket)
+	opts := dockerrt.Options{TLSCA: c["tls_ca"], TLSCert: c["tls_cert"], TLSKey: c["tls_key"], PublicHost: c["public_host"]}
+	// symphony validate : les certificats sont des substituts, pas des PEM ;
+	// seule leur présence (les trois) et le socket tcp:// se vérifient
+	if opts.TLSCA == placeholderSecret || opts.TLSCert == placeholderSecret || opts.TLSKey == placeholderSecret {
+		if opts.TLSCA == "" || opts.TLSCert == "" || opts.TLSKey == "" {
+			return nil, fmt.Errorf("tls_ca, tls_cert et tls_key vont ensemble (certificats client de dockerd --tlsverify)")
+		}
+		if !strings.HasPrefix(socket, "tcp://") {
+			return nil, fmt.Errorf("TLS : socket tcp://<hôte>:2376 attendu")
+		}
+		opts.TLSCA, opts.TLSCert, opts.TLSKey = "", "", ""
+	}
+	if c["traefik_domain"] != "" {
+		tlsOn := true
+		switch c["traefik_tls"] {
+		case "", "true":
+		case "false":
+			tlsOn = false
+		default:
+			return nil, fmt.Errorf("traefik_tls %q invalide (true, false)", c["traefik_tls"])
+		}
+		opts.Traefik = &dockerrt.Traefik{Domain: c["traefik_domain"], Network: c["traefik_network"],
+			Entrypoints: c["traefik_entrypoints"], TLS: tlsOn, CertResolver: c["traefik_certresolver"]}
+		if v := c["traefik_port"]; v != "" {
+			port, err := strconv.Atoi(v)
+			if err != nil || port <= 0 || port > 65535 {
+				return nil, fmt.Errorf("traefik_port %q invalide", v)
+			}
+			opts.Traefik.Port = port
+		}
+	} else if c["traefik_network"] != "" || c["traefik_entrypoints"] != "" || c["traefik_tls"] != "" ||
+		c["traefik_certresolver"] != "" || c["traefik_port"] != "" {
+		return nil, fmt.Errorf("traefik_domain requis avec les autres clés traefik_")
+	}
+	rt, err := dockerrt.NewWithOptions(def.ID, socket, opts)
+	if err != nil {
+		return nil, err
+	}
 	if v := def.Config["health_timeout"]; v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {

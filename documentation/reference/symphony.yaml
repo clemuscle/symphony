@@ -139,6 +139,23 @@ providers:
       config:
         socket: tcp://docker-proxy:2375 # ou /var/run/docker.sock (défaut)
         health_timeout: 2m # attente maximale de l'état healthy (durée Go) ; défaut 2m
+        # Hôte Docker distant : l'API en TLS (dockerd --tlsverify, port 2376),
+        # avec le socket tcp://<hôte>:2376 et les certificats client (PEM) ; les
+        # trois clés vont ensemble
+        tls_ca: ""
+        tls_cert: ""
+        tls_key: ""
+        public_host: "" # hôte des URL des services publiés par port ; défaut localhost
+        # Services exposés par le Traefik de l'hôte (fourni par l'équipe
+        # plateforme, provider Docker) : Symphony pose les labels de routage,
+        # ne publie plus de port, et l'URL devient
+        # https://<projet>-<env>.<traefik_domain>. Absent : port publié.
+        traefik_domain: "" # ex. apps.example.com (DNS en joker vers l'hôte)
+        traefik_network: "" # réseau Docker partagé avec Traefik ; vide : celui par défaut
+        traefik_entrypoints: "" # défaut websecure
+        traefik_tls: "" # true (défaut) ou false (entrypoint HTTP)
+        traefik_certresolver: "" # résolveur de certificats de Traefik (Let's Encrypt…)
+        traefik_port: "" # port public de l'entrypoint, dans les URL ; vide : 443 ou 80
         # Observabilité des services de ce runtime : un provider prometheus
         # (métriques) et un loki (journaux) de providers.observability ;
         # absents : rien. Pour Docker, un Prometheus qui découvre les
@@ -146,6 +163,18 @@ providers:
         # symphony.environment en symphony_project, symphony_environment.
         metrics: ""
         logs: ""
+    # Un hôte Docker de production : API distante en TLS, services derrière
+    # Traefik en HTTPS (un runtime par hôte ; un environnement le désigne)
+    - id: docker-prod
+      type: docker
+      config:
+        socket: tcp://docker1.example.com:2376
+        tls_ca: secret://vault/symphony/docker-prod#ca
+        tls_cert: secret://vault/symphony/docker-prod#cert
+        tls_key: secret://vault/symphony/docker-prod#key
+        traefik_domain: apps.example.com
+        traefik_network: traefik
+        traefik_certresolver: letsencrypt
     # Kubernetes en GitOps : Symphony commite les manifests dans un repo de
     # déploiement et pilote Argo CD ; jamais d'appel à l'API Kubernetes
     - id: argocd

@@ -174,10 +174,10 @@ func TestValidateUnknownOfficial(t *testing.T) {
 
 // Les configurations et stacks livrées passent symphony validate
 func TestValidateRepo(t *testing.T) {
-	// Variables du quickstart (.env.example)
+	// Variables du quickstart (.env.example) et de la démo (docker-compose.yml)
 	for k, v := range map[string]string{
 		"FORGE_URL": "https://gitlab.com", "REGISTRY_HOST": "registry.gitlab.com",
-		"FORGE_GROUP": "mon-groupe", "STACKS_REPO": "",
+		"FORGE_GROUP": "mon-groupe", "STACKS_REPO": "", "DOCKER_HTTP_PORT": "8082",
 	} {
 		t.Setenv(k, v)
 	}

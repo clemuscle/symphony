@@ -300,6 +300,17 @@ synchronisé et pods prêts, ou conteneur démarré), 5 min au plus.
    dépassé) l'ancien redémarre et l'erreur contient les derniers logs du nouveau et la
    sortie de son healthcheck.
 
+**Docker en production.** Un runtime `docker` vise un hôte : son socket local, un proxy
+de socket, ou un démon distant par l'API Docker en TLS mutuel (`tcp://<hôte>:2376`,
+`dockerd --tlsverify`, certificats client en `secret://`), le mode distant officiel de
+Docker. Plusieurs hôtes font plusieurs runtimes, que les environnements désignent. Les
+services sont publiés sur un port de l'hôte (URL sur `public_host`), ou, avec
+`traefik_domain`, exposés par le Traefik de l'hôte : Symphony pose les labels de routage
+(`Host(<projet>-<env>.<domaine>)`, entrypoint, TLS et résolveur de certificats), rattache
+le conteneur au réseau de Traefik et ne publie plus de port ; l'URL est gardée dans un
+label (`symphony.url`). Pendant la bascule, l'ancien conteneur est arrêté avant que le
+nouveau démarre : Traefik ne voit jamais deux routeurs du même nom.
+
 ### Environnements et promotion
 
 L'équipe plateforme déclare les environnements dans `symphony.yaml`, dans l'ordre de
@@ -570,7 +581,7 @@ implémentations n'en savent rien.
 | Secrets | providers de secrets (Vault par AppRole en démo, variables d'environnement) ; références `secret://` dans la configuration, résolues dans une copie ; jamais dans les fichiers, les logs, les résultats de tâches ni le repo de déploiement. Secrets des applis : limités à `apps/<projet>/`, passés par External Secrets sur Kubernetes | — |
 | Production | environnement protégé : seule une image saine en staging y est promue | — |
 | Argo CD | compte de service à jeton (`apiKey`), limité aux Applications du projet `default` et à leurs journaux | — |
-| Runtime `docker` | créer un conteneur sur un daemon Docker équivaut à un accès root à la machine : runtime réservé à un poste ou à une démo (en production, `argocd`). Image non-root ; en démo, pas de socket monté dans Symphony mais un proxy qui n'ouvre que les conteneurs et les images | — |
+| Runtime `docker` | créer un conteneur sur un daemon Docker équivaut à un accès root à la machine : en production, un hôte dédié aux services, piloté à distance en TLS mutuel (certificats client dans le coffre, jamais de port 2375 en clair), ou `argocd`. Image non-root ; en démo, pas de socket monté dans Symphony mais un proxy qui n'ouvre que les conteneurs et les images, et un autre, en lecture seule, pour Traefik | — |
 | Fuite de token | l'auth du registry n'est envoyée qu'au registry qui héberge l'image | — |
 | Injection CI | entrées d'action validées, clés inconnues refusées ; paramètres de stack validés par leur JSON Schema (types, choix, valeurs verrouillées, inconnus refusés) avant d'entrer dans le squelette | — |
 | Webhooks entrants | GitLab : secret partagé (16 caractères min.) comparé en temps constant ; GitHub : signature HMAC-SHA256 du corps ; routes hors `/api/v1`, sans session ; repos réabonnés quand le secret change | — |
@@ -595,6 +606,7 @@ implémentations n'en savent rien.
 | Lead par groupe de rôle + équipe | même modèle que developer et admin, rien de plus à configurer dans l'annuaire ; marche avec tout fournisseur OIDC | sous-groupe par équipe (`/payments/leads` : dépend de la hiérarchie de l'annuaire), liste de leads dans la configuration (doublonne l'annuaire) |
 | Secrets des applis écrits par Symphony, avec le même AppRole étendu à `apps/*` | l'équipe n'a besoin ni d'accès au coffre ni de savoir s'en servir ; le chemin `apps/<projet>/` est imposé, donc un projet ne lit et n'écrit que les siens ; une identité de moins à gérer | accès direct des équipes au coffre (une politique par équipe à tenir), identifiants d'écriture séparés (plus sûr, une configuration de plus) |
 | Observabilité par convention de labels, requêtes surchargeables dans la fiche | un service des stacks officielles est observé sans rien écrire ; un service existant garde ses métriques et ses labels, sa fiche dit comment les lire ; Symphony lit Prometheus et Loki, il n'en installe ni n'en configure | requêtes déclarées par chaque stack (rien d'implicite, mais chaque stack doit les écrire) ; tableaux Grafana générés |
+| Hôte Docker distant par l'API en TLS mutuel, exposition par labels Traefik | le mode distant officiel de Docker, sans agent ni client SSH à embarquer ; Traefik est le reverse proxy le plus répandu devant Docker, et ses labels suffisent (rien à configurer à chaque service) | SSH (clé et known_hosts à gérer), Caddy (moins répandu), plusieurs hôtes par runtime (un orchestrateur à réécrire) |
 | Providers de métriques et de journaux désignés par runtime | un Prometheus observe un cluster (ou des hôtes Docker) : le runtime est le bon grain | un provider global (faux dès deux clusters) |
 | Notifications par webhooks entrants, un provider par canal | aucune app à installer ni jeton d'API à gérer ; le canal de chaque équipe se choisit dans la configuration, dans Git ; l'URL reste un secret (`secret://`) | API Slack/Teams (app OAuth, jeton bot), canal déclaré dans la fiche du projet (écrite par quiconque a le repo) |
 | Tâches en base, étapes rejouables | une opération longue survit à un redémarrage ; pas de file externe à opérer | Redis, NATS, Temporal (une brique de plus pour un seul binaire) |

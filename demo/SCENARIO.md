@@ -104,9 +104,11 @@ Tâche terminée : le lien **déployer hello-api →** ouvre la page **Déploiem
 projet saisi ; l'image et ses tags sont préremplis depuis le registry, l'environnement
 proposé est **staging** (production est grisée : « promotion seulement »). **Déployer** :
 la tâche tire l'image, démarre le conteneur `hello-api-staging`, puis attend qu'il tourne ;
-le service apparaît avec son URL (`/healthz` répond).
+le service apparaît avec son URL, http://hello-api-staging.localhost:8082 (`/healthz`
+répond) : Traefik l'expose par les labels que Symphony a posés, sans port publié — comme
+sur un hôte Docker de production, où l'URL serait `https://hello-api-staging.<domaine>`.
 
-Redéployer ensuite : la bascule garde le même port et attend que le nouveau conteneur soit
+Redéployer ensuite : la bascule garde la même URL et attend que le nouveau conteneur soit
 `healthy` (le `HEALTHCHECK` du Dockerfile de la stack) avant de supprimer l'ancien ;
 s'il ne le devient pas, l'ancien est relancé et la tâche montre la sortie du healthcheck.
 

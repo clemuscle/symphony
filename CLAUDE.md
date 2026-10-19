@@ -25,6 +25,7 @@ helm lint deploy/helm/symphony    # chart ; la CI l'installe sur kind (deploy/he
 ./demo/up.sh / ./demo/down.sh     # démo complète ; --no-k8s, --no-seed ; down.sh --purge
 cd quickstart && docker compose up -d   # Symphony + PostgreSQL sur une forge existante (.env)
 SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/argocd/   # infra sur un cluster avec CloudNativePG (CI : kind)
+SYMPHONY_TEST_DOCKER_TLS=tcp://127.0.0.1:22376 SYMPHONY_TEST_DOCKER_CERTS=<certs> go test -run TestRemoteDockerTLS ./internal/provider/runtime/docker/   # démon distant en TLS (docker:dind, voir le test)
 ```
 
 ## Lancer le serveur
@@ -166,6 +167,9 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
   (labels de pods `symphony/project`, `symphony/environment`, posés par le runtime
   `argocd`). Une erreur de provider ne fait pas échouer `/health` et n'en montre pas le
   détail ; `/logs` passe par `authorizeProject`.
+- Runtime `docker` : un hôte par runtime (socket, proxy, ou `tcp://…:2376` en TLS mutuel) ;
+  avec `traefik_domain`, labels Traefik et pas de port publié, URL dans le label
+  `symphony.url`. Démo : Traefik devant `docker-local`, `DOCKER_HTTP_PORT` (8082).
 
 **Tâches et API**
 - Une étape de tâche peut être rejouée après un redémarrage : tester `x.Get` avant d'agir,
@@ -220,7 +224,7 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
   vérifier qu'il est identique.
 - Démo sur ports décalés : `GITLAB_PORT=18929 REGISTRY_PORT=15050 GITLAB_SSH_PORT=12224
   SYMPHONY_PORT=18090 KEYCLOAK_PORT=18180 VAULT_PORT=18200 K8S_HTTP_PORT=18081
-  ARGOCD_PORT=18088 K8S_API_PORT=16443 SYMPHONY_IMAGE=symphony:local ./demo/up.sh`, puis
+  ARGOCD_PORT=18088 K8S_API_PORT=16443 DOCKER_HTTP_PORT=18082 SYMPHONY_IMAGE=symphony:local ./demo/up.sh`, puis
   `./demo/down.sh --purge` (~5,5 Go de RAM avec k3s). Jeton d'API : grant `password` du
   client `symphony` sur Keycloak (`bob`/`bob`) ; navigateur : Playwright de
   `demo/capture` (`playwright-core`, Chrome de `~/.cache/ms-playwright`).

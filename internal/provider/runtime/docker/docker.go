@@ -28,16 +28,50 @@ type Provider struct {
 	// HealthTimeout : attente maximale de l'état healthy d'une image qui a un
 	// HEALTHCHECK, à la bascule
 	HealthTimeout time.Duration
+
+	publicHost string   // hôte des URL des services publiés par port
+	traefik    *Traefik // nil : services publiés sur un port de l'hôte
 }
+
+// urlLabel : l'adresse du service, posée à la création (Traefik)
+const urlLabel = "symphony.url"
 
 // New : endpoint est le chemin du socket unix du daemon (/var/run/docker.sock,
 // ou unix:///…), ou tcp://<hôte:port>, par exemple un proxy de socket qui
 // n'ouvre que l'API utile au runtime
 func New(id, endpoint string) *Provider {
+	p, _ := NewWithOptions(id, endpoint, Options{})
+	return p
+}
+
+// NewWithOptions : New, pour un hôte de production (TLS, hôte public,
+// Traefik)
+func NewWithOptions(id, endpoint string, o Options) (*Provider, error) {
+	tlsCfg, err := tlsConfig(o)
+	if err != nil {
+		return nil, err
+	}
+	if o.Traefik != nil {
+		if err := o.Traefik.check(); err != nil {
+			return nil, err
+		}
+	}
+	publicHost := strings.ToLower(o.PublicHost)
+	if publicHost == "" {
+		publicHost = "localhost"
+	} else if !hostRe.MatchString(publicHost) {
+		return nil, fmt.Errorf("public_host %q invalide (nom d'hôte ou adresse IP)", o.PublicHost)
+	}
 	base := "http://localhost"
 	transport := &http.Transport{}
 	if addr, ok := strings.CutPrefix(endpoint, "tcp://"); ok {
 		base = "http://" + addr
+		if tlsCfg != nil {
+			base = "https://" + addr
+			transport.TLSClientConfig = tlsCfg
+		}
+	} else if tlsCfg != nil {
+		return nil, errors.New("TLS : socket tcp://<hôte>:2376 attendu")
 	} else {
 		socket := strings.TrimPrefix(endpoint, "unix://")
 		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -51,7 +85,21 @@ func New(id, endpoint string) *Provider {
 		pullClient: &http.Client{Timeout: 10 * time.Minute, Transport: transport},
 
 		HealthTimeout: 2 * time.Minute,
+		publicHost:    publicHost,
+		traefik:       o.Traefik,
+	}, nil
+}
+
+// serviceURL : l'adresse d'un conteneur, celle posée à sa création (Traefik),
+// sinon son port publié sur l'hôte public
+func (p *Provider) serviceURL(labels map[string]string, port int) string {
+	if u := labels[urlLabel]; u != "" {
+		return u
 	}
+	if port != 0 {
+		return fmt.Sprintf("http://%s:%d", p.publicHost, port)
+	}
+	return ""
 }
 
 func (p *Provider) ID() string { return p.id }
@@ -155,7 +203,9 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		return nil, err
 	}
 	hostPort := ""
-	if req.HostPort != 0 {
+	if p.traefik != nil {
+		// Derrière Traefik : pas de port publié
+	} else if req.HostPort != 0 {
 		hostPort = strconv.Itoa(req.HostPort)
 	} else if old != nil {
 		if port := old.hostPort(); port != 0 {
@@ -181,23 +231,35 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		restartPolicy = "unless-stopped"
 	}
 
+	labels := map[string]string{
+		"symphony":             "true",
+		"symphony.project":     orName(req.Project, req.Name),
+		"symphony.environment": req.Environment,
+	}
+	hostConfig := map[string]any{
+		"RestartPolicy": map[string]string{"Name": restartPolicy},
+	}
+	if p.traefik != nil {
+		for k, v := range p.traefik.labels(req.Name, containerPort) {
+			labels[k] = v
+		}
+		labels[urlLabel] = p.traefik.url(req.Name)
+		if p.traefik.Network != "" {
+			hostConfig["NetworkMode"] = p.traefik.Network
+		}
+	} else {
+		hostConfig["PortBindings"] = map[string]any{
+			portKey: []map[string]string{{"HostPort": hostPort}},
+		}
+	}
 	payload := map[string]any{
 		"Image": image,
 		"Env":   env,
 		"ExposedPorts": map[string]any{
 			portKey: map[string]any{},
 		},
-		"HostConfig": map[string]any{
-			"PortBindings": map[string]any{
-				portKey: []map[string]string{{"HostPort": hostPort}},
-			},
-			"RestartPolicy": map[string]string{"Name": restartPolicy},
-		},
-		"Labels": map[string]string{
-			"symphony":             "true",
-			"symphony.project":     orName(req.Project, req.Name),
-			"symphony.environment": req.Environment,
-		},
+		"HostConfig": hostConfig,
+		"Labels":     labels,
 	}
 
 	data, status, err := p.docker("POST",
@@ -444,9 +506,7 @@ func (p *Provider) Status(deploymentID string) (*provider.Deployment, error) {
 		Port:        info.hostPort(),
 		CreatedAt:   info.Created,
 	}
-	if d.Port != 0 {
-		d.URL = fmt.Sprintf("http://localhost:%d", d.Port)
-	}
+	d.URL = p.serviceURL(info.Config.Labels, d.Port)
 	return d, nil
 }
 
@@ -479,14 +539,13 @@ func (p *Provider) List() ([]provider.Deployment, error) {
 			name = strings.TrimPrefix(c.Names[0], "/")
 		}
 		port := 0
-		depURL := ""
 		for _, po := range c.Ports {
 			if po.PublicPort > 0 && po.Type == "tcp" {
 				port = po.PublicPort
-				depURL = fmt.Sprintf("http://localhost:%d", port)
 				break
 			}
 		}
+		depURL := p.serviceURL(c.Labels, port)
 		deployments = append(deployments, provider.Deployment{
 			ID:          c.ID[:12],
 			Name:        name,
