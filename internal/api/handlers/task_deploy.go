@@ -114,6 +114,7 @@ func (d TaskDeps) deploy(_ context.Context, x *tasks.Exec) error {
 		RegistryAuth: registryAuth(d.Providers, d.DB, p.ProjectName, p.Image),
 		Manifests:    manifests,
 		Infra:        infra,
+		MetricsPath:  d.metricsPath(p.ProjectName),
 	})
 	if err != nil {
 		return err
@@ -204,6 +205,19 @@ func (d TaskDeps) waitRunning(ctx context.Context, x *tasks.Exec) (err error) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// metricsPath : chemin des métriques que déclare la fiche du projet
+// (symphony.io/metrics-path), vide sans
+func (d TaskDeps) metricsPath(project string) string {
+	svc, ok := d.Store.Get(project)
+	if !ok {
+		return ""
+	}
+	if p := svc.Metadata.Annotations[gitops.AnnotationMetricsPath]; strings.HasPrefix(p, "/") {
+		return p
+	}
+	return ""
 }
 
 func orLatest(tag string) string {

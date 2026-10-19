@@ -138,6 +138,9 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		Port:         port,
 		Env:          sortedEnv(req.EnvVars),
 		IngressClass: p.cfg.IngressClass,
+		Project:      req.Project,
+		Environment:  req.Environment,
+		MetricsPath:  req.MetricsPath,
 	}
 	if p.cfg.IngressDomain != "" {
 		svc.IngressHost = req.Name + "." + p.cfg.IngressDomain

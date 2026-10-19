@@ -119,7 +119,7 @@ func TestReferenceCoversSchema(t *testing.T) {
 	sections := map[string][]config.ProviderDef{
 		"scm": cfg.Providers.SCM, "ci": cfg.Providers.CI, "registry": cfg.Providers.Registry,
 		"runtime": cfg.Providers.Runtime, "secrets": cfg.Providers.Secrets, "identity": cfg.Providers.Identity,
-		"notifications": cfg.Providers.Notifications,
+		"notifications": cfg.Providers.Notifications, "observability": cfg.Providers.Observability,
 	}
 	for kind, types := range schemas {
 		for typ, schema := range types {

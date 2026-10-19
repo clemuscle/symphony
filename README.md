@@ -48,6 +48,9 @@ de les remplacer.
   `viewer` / `developer` / `lead` / `admin` déduits des groupes de l'annuaire, **droits par
   équipe** (on ne déploie que les projets de ses équipes), audit de qui a fait quoi. En démo, GitLab
   se connecte au même Keycloak : un seul compte pour les deux.
+- **Exploiter** : les équipes écrivent les **secrets** de leurs applis sans accès au
+  coffre ; chaque environnement montre son **trafic, ses erreurs, sa latence et ses SLO**
+  (Prometheus) et ses **journaux** (Loki).
 - **Gouvernance** : un environnement peut demander l'**accord d'un lead** de l'équipe ;
   l'équipe est prévenue dans **Slack ou Teams** ; la page **Versions** montre quelle version
   tourne où, et un clic **revient à la précédente**.

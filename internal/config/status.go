@@ -61,5 +61,6 @@ func (c *Config) ProviderTypes() map[string]string {
 	add("secrets", c.Providers.Secrets)
 	add("identity", c.Providers.Identity)
 	add("notifications", c.Providers.Notifications)
+	add("observability", c.Providers.Observability)
 	return types
 }

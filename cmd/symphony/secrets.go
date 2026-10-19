@@ -85,6 +85,7 @@ func resolveConfig(cfg *config.Config, lookup provider.SecretLookup) (*config.Co
 		{"runtime", &out.Providers.Runtime},
 		{"identity", &out.Providers.Identity},
 		{"notifications", &out.Providers.Notifications},
+		{"observability", &out.Providers.Observability},
 	}
 	for _, l := range lists {
 		resolved := make([]config.ProviderDef, len(*l.defs))

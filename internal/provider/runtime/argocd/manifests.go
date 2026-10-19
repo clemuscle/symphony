@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -55,6 +56,34 @@ type service struct {
 	// HasInfra : le dossier infra/ est une ressource du service
 	InfraEnv []infraVar
 	HasInfra bool
+	// Projet et environnement : labels des pods (métriques et logs leur
+	// sont rattachés) ; MetricsPath : métriques à scruter, vide sans
+	Project     string
+	Environment string
+	MetricsPath string
+}
+
+// PodLabels : labels des pods du service, repris par Prometheus et Loki
+// (symphony_project, symphony_environment)
+func (s service) PodLabels() map[string]string {
+	labels := map[string]string{projectLabel: s.Project}
+	if s.Environment != "" {
+		labels[envLabel] = s.Environment
+	}
+	return labels
+}
+
+// ScrapeAnnotations : annotations des pods que suit la configuration usuelle
+// de Prometheus (job kubernetes-pods), vides sans métriques
+func (s service) ScrapeAnnotations() map[string]string {
+	if s.MetricsPath == "" {
+		return nil
+	}
+	return map[string]string{
+		"prometheus.io/scrape": "true",
+		"prometheus.io/port":   strconv.Itoa(s.Port),
+		"prometheus.io/path":   s.MetricsPath,
+	}
 }
 
 type envVar struct{ Name, Value string }
@@ -96,6 +125,7 @@ type kustomizeImage struct {
 type kustomizeLabels struct {
 	Pairs            map[string]string `yaml:"pairs"`
 	IncludeSelectors bool              `yaml:"includeSelectors"`
+	IncludeTemplates bool              `yaml:"includeTemplates,omitempty"`
 }
 
 type kustomizeConfMap struct {
@@ -214,6 +244,15 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{.Name}}
+{{- range $k, $v := .PodLabels}}
+        {{$k}}: {{q $v}}
+{{- end}}
+{{- with .ScrapeAnnotations}}
+      annotations:
+{{- range $k, $v := .}}
+        {{$k}}: {{q $v}}
+{{- end}}
+{{- end}}
     spec:
       containers:
         - name: app

@@ -34,12 +34,12 @@ var schemas = map[string]map[string]providerSchema{
 		"ghcr":            {optional: []string{"owner"}, oneOf: []string{"token", "scm_ref"}},
 	},
 	"runtime": {
-		"docker": {optional: []string{"socket", "health_timeout"}},
+		"docker": {optional: []string{"socket", "health_timeout", "metrics", "logs"}},
 		"argocd": {
 			required: []string{"url", "token", "repo", "repo_url"},
 			optional: []string{"scm_ref", "insecure", "branch", "path", "project", "cluster",
 				"namespace", "ingress_domain", "ingress_class", "ingress_port",
-				"secret_store", "secret_store_provider"},
+				"secret_store", "secret_store_provider", "metrics", "logs"},
 		},
 	},
 	"secrets": {
@@ -48,6 +48,10 @@ var schemas = map[string]map[string]providerSchema{
 			optional: []string{"namespace", "mount", "kv_version", "token", "role_id", "secret_id", "approle_mount"},
 		},
 		"env": {},
+	},
+	"observability": {
+		"prometheus": {required: []string{"url"}, optional: []string{"token", "slo_window"}},
+		"loki":       {required: []string{"url"}, optional: []string{"token", "tenant"}},
 	},
 	"notifications": {
 		"slack": {required: []string{"webhook_url"}},
@@ -76,6 +80,7 @@ func validateProviders(p config.ProvidersConfig) error {
 	}{
 		{"secrets", p.Secrets}, {"scm", p.SCM}, {"ci", p.CI}, {"registry", p.Registry},
 		{"runtime", p.Runtime}, {"identity", p.Identity}, {"notifications", p.Notifications},
+		{"observability", p.Observability},
 	}
 	var errs []error
 	for _, s := range sections {

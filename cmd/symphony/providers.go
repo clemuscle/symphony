@@ -16,6 +16,8 @@ import (
 	"github.com/clemuscle/symphony/internal/provider/instrumented"
 	slacknotify "github.com/clemuscle/symphony/internal/provider/notifications/slack"
 	teamsnotify "github.com/clemuscle/symphony/internal/provider/notifications/teams"
+	lokiobs "github.com/clemuscle/symphony/internal/provider/observability/loki"
+	prometheusobs "github.com/clemuscle/symphony/internal/provider/observability/prometheus"
 	"github.com/clemuscle/symphony/internal/provider/registry/ghcr"
 	gitlabregistry "github.com/clemuscle/symphony/internal/provider/registry/gitlabregistry"
 	argocdrt "github.com/clemuscle/symphony/internal/provider/runtime/argocd"
@@ -111,6 +113,14 @@ func assembleProviders(cfg *config.Config, secrets func(*provider.Registry, []co
 		}
 		providers.RegisterIdentity(instrumented.Identity(p), def.Default)
 	}
+	for _, def := range resolved.Providers.Observability {
+		p, err := newObservability(def)
+		if err != nil {
+			fail("observability", def, err)
+			continue
+		}
+		providers.RegisterObservability(instrumented.Observability(p))
+	}
 	for _, def := range resolved.Providers.Notifications {
 		p, err := newNotifications(def)
 		if err != nil {
@@ -145,7 +155,8 @@ func logProviders(msg string, providers *provider.Registry) {
 		"runtime", providers.ListRuntimes(),
 		"secrets", providers.ListSecrets(),
 		"identity", providers.ListIdentity(),
-		"notifications", providers.ListNotifications())
+		"notifications", providers.ListNotifications(),
+		"observability", providers.ListObservability())
 }
 
 // newSCM crée un provider SCM à partir de sa définition
@@ -158,6 +169,19 @@ func newSCM(def config.ProviderDef) (provider.SCMProvider, error) {
 		return githubscm.New(def.ID, def.Config["token"], def.Config["org"]), nil
 	}
 	return nil, fmt.Errorf("type de provider SCM %q inconnu", def.Type)
+}
+
+// newObservability crée un provider de métriques (prometheus) ou de
+// journaux (loki)
+func newObservability(def config.ProviderDef) (provider.ObservabilityProvider, error) {
+	c := def.Config
+	switch def.Type {
+	case "prometheus":
+		return prometheusobs.New(def.ID, c["url"], c["token"], c["slo_window"])
+	case "loki":
+		return lokiobs.New(def.ID, c["url"], c["token"], c["tenant"])
+	}
+	return nil, fmt.Errorf("type de provider observability %q inconnu", def.Type)
 }
 
 // newNotifications crée un canal de notification (webhook entrant)

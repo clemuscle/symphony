@@ -46,6 +46,9 @@ done
 ARGOCD_VERSION=v3.1.8
 ESO_CHART_VERSION=2.11.0
 CNPG_CHART_VERSION=0.29.1
+PROMETHEUS_CHART_VERSION=29.35.0
+LOKI_CHART_VERSION=7.3.0
+ALLOY_CHART_VERSION=1.13.0
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 info() { echo -e "${BLUE}[démo]${NC} $*"; }
@@ -432,6 +435,142 @@ spec:
   createNamespace: true
 EOF
   ok "CloudNativePG ${CNPG_CHART_VERSION} en cours d'installation"
+
+  # Observabilité : Prometheus scrute les pods annotés prometheus.io/scrape
+  # (posées par Symphony quand la fiche déclare ses métriques) et reprend
+  # leurs labels (symphony/project → symphony_project) ; Alloy envoie à Loki
+  # les journaux des pods des services, lus dans /var/log/pods (par sondage :
+  # suivre les journaux par l'API épuise vite les instances inotify d'une
+  # machine qui fait tourner beaucoup de conteneurs). Symphony les lit sur les
+  # NodePort 30090 (Prometheus) et 30100 (Loki).
+  kube apply -f - >/dev/null <<EOF
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: prometheus
+  namespace: kube-system
+spec:
+  repo: https://prometheus-community.github.io/helm-charts
+  chart: prometheus
+  version: ${PROMETHEUS_CHART_VERSION}
+  targetNamespace: monitoring
+  createNamespace: true
+  valuesContent: |-
+    alertmanager: {enabled: false}
+    kube-state-metrics: {enabled: false}
+    prometheus-node-exporter: {enabled: false}
+    prometheus-pushgateway: {enabled: false}
+    configmapReload: {prometheus: {enabled: false}}
+    server:
+      retention: 7d
+      global: {scrape_interval: 15s, evaluation_interval: 15s}
+      persistentVolume: {enabled: false}
+      service: {type: NodePort, nodePort: 30090}
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: loki
+  namespace: kube-system
+spec:
+  repo: https://grafana.github.io/helm-charts
+  chart: loki
+  version: ${LOKI_CHART_VERSION}
+  targetNamespace: monitoring
+  createNamespace: true
+  valuesContent: |-
+    deploymentMode: SingleBinary
+    loki:
+      auth_enabled: false
+      commonConfig: {replication_factor: 1}
+      storage: {type: filesystem}
+      schemaConfig:
+        configs:
+          - from: "2024-04-01"
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index: {prefix: loki_index_, period: 24h}
+    singleBinary:
+      replicas: 1
+      persistence: {size: 1Gi} # stockage local de k3s (local-path)
+    backend: {replicas: 0}
+    read: {replicas: 0}
+    write: {replicas: 0}
+    chunksCache: {enabled: false}
+    resultsCache: {enabled: false}
+    gateway: {enabled: false}
+    lokiCanary: {enabled: false}
+    test: {enabled: false}
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: alloy
+  namespace: kube-system
+spec:
+  repo: https://grafana.github.io/helm-charts
+  chart: alloy
+  version: ${ALLOY_CHART_VERSION}
+  targetNamespace: monitoring
+  createNamespace: true
+  valuesContent: |-
+    controller: {type: daemonset}
+    alloy:
+      mounts: {varlog: true}
+      configMap:
+        content: |-
+          discovery.kubernetes "pods" {
+            role = "pod"
+          }
+          discovery.relabel "symphony" {
+            targets = discovery.kubernetes.pods.targets
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_symphony_project"]
+              regex         = ".+"
+              action        = "keep"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_symphony_project"]
+              target_label  = "symphony_project"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_symphony_environment"]
+              target_label  = "symphony_environment"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_namespace"]
+              target_label  = "namespace"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_name"]
+              target_label  = "pod"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+              separator     = "/"
+              target_label  = "__path__"
+              replacement   = "/var/log/pods/*\$1/*.log"
+            }
+          }
+          local.file_match "pods" {
+            path_targets = discovery.relabel.symphony.output
+          }
+          loki.source.file "pods" {
+            targets    = local.file_match.pods.targets
+            forward_to = [loki.process.cri.receiver]
+          }
+          loki.process "cri" {
+            stage.cri {}
+            forward_to = [loki.write.default.receiver]
+          }
+          loki.write "default" {
+            endpoint {
+              url = "http://loki.monitoring:3100/loki/api/v1/push"
+            }
+          }
+EOF
+  ok "Prometheus ${PROMETHEUS_CHART_VERSION}, Loki ${LOKI_CHART_VERSION} et Alloy ${ALLOY_CHART_VERSION} en cours d'installation"
 else
   warn "Sans Kubernetes (--no-k8s) : seul le runtime docker-local est utilisable"
 fi
@@ -539,6 +678,32 @@ EOF
   kube -n cnpg-system rollout status deployment/cloudnative-pg --timeout=300s >/dev/null \
     || fail "CloudNativePG ne démarre pas"
   ok "CloudNativePG prêt (bases PostgreSQL de l'infra des stacks)"
+
+  # Loki sur un NodePort, pour Symphony (le chart n'en propose pas en mono-binaire)
+  kube apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki-nodeport
+  namespace: monitoring
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: single-binary
+  ports:
+    - {name: http, port: 3100, targetPort: 3100, nodePort: 30100}
+EOF
+  for i in $(seq 60); do
+    kube -n monitoring get deployment/prometheus-server statefulset/loki daemonset/alloy >/dev/null 2>&1 && break
+    [ "$i" = 60 ] && fail "Prometheus, Loki ou Alloy ne s'installent pas : kubectl -n monitoring get pods"
+    sleep 5
+  done
+  kube -n monitoring rollout status deployment/prometheus-server --timeout=300s >/dev/null \
+    && kube -n monitoring rollout status statefulset/loki --timeout=300s >/dev/null \
+    && kube -n monitoring rollout status daemonset/alloy --timeout=300s >/dev/null \
+    || fail "Prometheus, Loki ou Alloy ne démarrent pas : kubectl -n monitoring get pods"
+  ok "Observabilité prête (Prometheus et Loki pour les services sur Kubernetes)"
 fi
 
 # ── 7. Symphony ───────────────────────────────────────────────────────────────

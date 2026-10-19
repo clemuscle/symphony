@@ -11,6 +11,7 @@ metadata:
   annotations:
     backstage.io/source-location: url:__REPO_URL__/
     symphony.io/tier: critical
+    symphony.io/metrics-path: /metrics # métriques scrutées sur Kubernetes
     symphony.io/language: python
     symphony.io/version: 1.4.0
     symphony.io/team-name: Identité

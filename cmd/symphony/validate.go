@@ -188,6 +188,14 @@ func validateConfig(r *report, file string) *provider.Registry {
 			r.ok("découverte : %s (ci %s, registry %s), tous les %s", src.Key(), src.CI, orDefault(src.Registry, "aucun"), gitops.FormatInterval(discovery.Interval))
 		}
 	}
+	if bindings, err := buildObservability(resolved, providers); err != nil {
+		r.fail("observabilité", err)
+	} else {
+		for _, rt := range sortedKeys(bindings) {
+			b := bindings[rt]
+			r.ok("observabilité : runtime %s → métriques %s, journaux %s", rt, orDefault(b.Metrics, "aucun"), orDefault(b.Logs, "aucun"))
+		}
+	}
 	if id, err := buildAppSecrets(resolved, providers); err != nil {
 		r.fail("secrets des applis", err)
 	} else if id != "" {

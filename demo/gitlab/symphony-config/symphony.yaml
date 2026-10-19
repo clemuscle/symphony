@@ -109,7 +109,24 @@ providers:
         # (ClusterSecretStore créé par up.sh), jamais de valeur dans Git
         secret_store: symphony-vault
         secret_store_provider: vault
+        # Métriques et journaux des services (Prometheus et Loki dans k3s)
+        metrics: prometheus
+        logs: loki
     # k8s:fin
+
+  # k8s:début — Prometheus et Loki de k3s (NodePort), installés par up.sh ;
+  # Alloy y envoie les journaux des pods des services
+  observability:
+    - id: prometheus
+      type: prometheus
+      config:
+        url: http://k3s:30090
+        slo_window: 7d
+    - id: loki
+      type: loki
+      config:
+        url: http://k3s:30100
+  # k8s:fin
 
   # slack:début — canal Slack de la démo (SLACK_WEBHOOK_URL, gardé dans Vault)
   notifications:

@@ -234,6 +234,12 @@ func catalogueFile(base string, p createParams, stack *gitops.Stack, repo *provi
 		m.Labels = map[string]string{}
 	}
 	m.Labels["stack"] = stack.ID
+	if mp := stack.MetricsPath(p.Parameters); mp != "" {
+		if m.Annotations == nil {
+			m.Annotations = map[string]string{}
+		}
+		m.Annotations[gitops.AnnotationMetricsPath] = mp
+	}
 
 	sp := &svc.Spec
 	sp.Type = firstNonEmpty(sp.Type, stack.Type)

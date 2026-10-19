@@ -49,7 +49,7 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
   remplacés par des substituts), `main.go`.
 - `internal/provider` : interfaces (`interfaces.go`), `Registry`, `secretref.go`, `check.go`
   (aides des méthodes `Check`), une implémentation par dossier (`scm/`, `ci/`, `registry/`,
-  `runtime/`, `secrets/`, `identity/`, `notifications/`), et `instrumented/` qui les enveloppe pour
+  `runtime/`, `secrets/`, `identity/`, `notifications/`, `observability/`), et `instrumented/` qui les enveloppe pour
   `/metrics` et retient leur dernier appel.
 - `internal/api` : toutes les routes dans `server.go`, un fichier de handlers par domaine.
   Les types de tâches : `handlers/tasks.go` (`RegisterTasks`, `submit`, routes des tâches),
@@ -160,6 +160,12 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
   `apps/<projet>/` (nom et clé validés, pas de `/`), `authorizeProject`, audit sans
   valeur ; aucune réponse ne renvoie une valeur. Le provider de `app_secrets` est résolu
   à chaque appel (`AppSecrets`, remplacé au rechargement).
+- Observabilité (`handlers/observability.go`, `provider/observability/`) : un runtime
+  désigne ses providers (`metrics`, `logs`) ; liaisons dans `Observability`, remplacé au
+  rechargement. Séries par convention : `symphony_project`, `symphony_environment`
+  (labels de pods `symphony/project`, `symphony/environment`, posés par le runtime
+  `argocd`). Une erreur de provider ne fait pas échouer `/health` et n'en montre pas le
+  détail ; `/logs` passe par `authorizeProject`.
 
 **Tâches et API**
 - Une étape de tâche peut être rejouée après un redémarrage : tester `x.Get` avant d'agir,

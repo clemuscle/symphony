@@ -82,6 +82,9 @@ type ProvidersConfig struct {
 	Identity []ProviderDef `yaml:"identity"`
 	// Notifications : canaux (Slack, Teams) où prévenir les équipes
 	Notifications []ProviderDef `yaml:"notifications"`
+	// Observability : métriques (Prometheus) et journaux (Loki) des services,
+	// désignés par chaque runtime (clés metrics et logs)
+	Observability []ProviderDef `yaml:"observability"`
 }
 
 // ProviderDef : un provider. Toute valeur de Config peut être une référence

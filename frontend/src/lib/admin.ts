@@ -8,6 +8,7 @@ export const kindLabels: Record<ProviderKind, string> = {
   secrets: 'Secrets',
   identity: 'Identité',
   notifications: 'Notifications',
+  observability: 'Observabilité',
 }
 
 // ago : « il y a 12 s », « il y a 3 min »… puis la date, en français quelle

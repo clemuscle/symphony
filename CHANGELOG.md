@@ -16,6 +16,23 @@ image `ghcr.io/clemuscle/symphony:X.Y`.
 - Supprimer un projet supprime ses secrets (pas ceux d'un projet découvert).
 - Méthodes `ListSecrets`, `PutSecret`, `DeleteSecret` des providers de secrets.
 - Démo : `app_secrets` sur Vault, politique de Symphony en écriture sur `secret/apps/*`.
+- **Observabilité** : providers `observability` (`prometheus`, `loki`), désignés par
+  chaque runtime (clés `metrics`, `logs`). Par environnement, la page du projet montre
+  le trafic, le taux d'erreurs, la latence p99, la disponibilité et les SLO de la fiche
+  (budget d'erreur restant), avec la courbe des requêtes de la dernière heure ; l'équipe
+  lit les journaux du service (erreurs seulement, recherche, profondeur). Routes
+  `GET /api/v1/projects/{nom}/health` et `…/logs`. Par convention, les séries portent
+  `symphony_project` et `symphony_environment` ; la fiche peut changer le sélecteur et
+  les requêtes (annotations `symphony.io/prometheus-…`, `symphony.io/loki-selector`).
+- Runtime `argocd` : les pods portent `symphony/project` et `symphony/environment`, et
+  les annotations de scrape Prometheus quand la fiche déclare ses métriques
+  (`symphony.io/metrics-path`) ; nouvelle valeur `podLabels` du contrat des charts.
+- Stacks : champ `spec.metrics` (chemin des métriques, sous condition), repris dans la
+  fiche ; les stacks officielles exposent de vraies métriques HTTP
+  (`http_requests_total{method,code}`, `http_request_duration_seconds`), sans compter
+  `/healthz` ni `/metrics`.
+- Démo : Prometheus, Loki et Alloy dans k3s ; la variante `api-rest-python-github` est
+  alignée sur la stack officielle.
 
 
 ### Ajouté

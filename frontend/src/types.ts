@@ -233,6 +233,38 @@ export interface Release {
   updated_at: string
 }
 
+// Santé d'un environnement d'un projet (GET /projects/{nom}/health)
+export interface Signals {
+  up: number | null
+  request_rate: number | null // req/s
+  error_ratio: number | null // 0..1
+  latency_p99: number | null // secondes
+  availability: number | null // 0..1, sur la fenêtre des SLO
+  window: string
+  query: string
+  requests: { time: string; value: number }[]
+}
+
+export interface SLOStatus {
+  availability_target?: number
+  latency_p99_target?: number
+  availability_met?: boolean
+  latency_met?: boolean
+  error_budget_left?: number
+}
+
+export interface ServiceHealth {
+  environment: string
+  runtime: string
+  metrics_provider: string
+  logs_provider: string
+  signals?: Signals
+  slo?: SLOStatus
+  error?: string
+}
+
+export interface LogLine { time: string; line: string }
+
 // Secrets d'un projet (self-service) : noms et clés, jamais les valeurs
 export interface SecretInfo { name: string; keys: string[]; updated_at?: string }
 
@@ -293,7 +325,7 @@ export interface AuditEntry {
 }
 
 // Page Administration (GET /api/v1/admin/status)
-export type ProviderKind = 'scm' | 'ci' | 'registry' | 'runtime' | 'secrets' | 'identity' | 'notifications'
+export type ProviderKind = 'scm' | 'ci' | 'registry' | 'runtime' | 'secrets' | 'identity' | 'notifications' | 'observability'
 
 export interface ConfigStatus {
   source: string

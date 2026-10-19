@@ -26,17 +26,25 @@ const (
 	LegacyAPIVersion    = "symphony/v1"
 
 	// Annotations de la fiche lues par Symphony
-	AnnotationTier       = "symphony.io/tier"
-	AnnotationLanguage   = "symphony.io/language"
-	AnnotationVersion    = "symphony.io/version"
-	AnnotationRegistry   = "symphony.io/registry"
-	AnnotationDocs       = "symphony.io/docs"
-	AnnotationPort       = "symphony.io/port" // port de l'appli d'un projet découvert
-	AnnotationTeamName   = "symphony.io/team-name"
-	AnnotationTeamSlack  = "symphony.io/team-slack"
-	AnnotationTeamEmail  = "symphony.io/team-email"
-	AnnotationSourceLoc  = "backstage.io/source-location"
-	sourceLocationPrefix = "url:"
+	AnnotationTier     = "symphony.io/tier"
+	AnnotationLanguage = "symphony.io/language"
+	AnnotationVersion  = "symphony.io/version"
+	AnnotationRegistry = "symphony.io/registry"
+	AnnotationDocs     = "symphony.io/docs"
+	AnnotationPort     = "symphony.io/port" // port de l'appli d'un projet découvert
+	// Observabilité : chemin des métriques Prometheus (scrutées sur Kubernetes),
+	// et requêtes qui remplacent celles par convention
+	AnnotationMetricsPath     = "symphony.io/metrics-path"
+	AnnotationPromSelector    = "symphony.io/prometheus-selector"
+	AnnotationPromRequestRate = "symphony.io/prometheus-request-rate"
+	AnnotationPromErrorRatio  = "symphony.io/prometheus-error-ratio"
+	AnnotationPromLatencyP99  = "symphony.io/prometheus-latency-p99"
+	AnnotationLokiSelector    = "symphony.io/loki-selector"
+	AnnotationTeamName        = "symphony.io/team-name"
+	AnnotationTeamSlack       = "symphony.io/team-slack"
+	AnnotationTeamEmail       = "symphony.io/team-email"
+	AnnotationSourceLoc       = "backstage.io/source-location"
+	sourceLocationPrefix      = "url:"
 )
 
 // Fiche : une fiche lue, avec ce que la page Administration et la découverte

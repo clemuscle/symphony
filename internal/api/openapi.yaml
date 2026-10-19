@@ -40,6 +40,8 @@ tags:
     description: Déploiements par environnement, promotion, arrêt, relance, journaux
   - name: Secrets
     description: Secrets des applis en self-service (valeurs jamais renvoyées)
+  - name: Observabilité
+    description: Santé, SLO et journaux des services (Prometheus, Loki)
   - name: Pipelines
     description: Pipelines CI des projets
   - name: Tâches
@@ -343,6 +345,46 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{name}/health:
+    get:
+      tags: [Projets, Observabilité]
+      summary: Santé et SLO du projet, par environnement
+      operationId: getProjectsNameHealth
+      description: >-
+        Trafic, taux d'erreurs, latence p99 et disponibilité lus dans le provider de métriques du runtime de
+        chaque environnement, face aux SLO de la fiche. Un provider en erreur ne fait pas échouer la réponse.
+      x-symphony-role: viewer
+      parameters: [{ $ref: "#/components/parameters/name" }]
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ServiceHealth" } } } } }
+  /api/v1/projects/{name}/logs:
+    get:
+      tags: [Projets, Observabilité]
+      summary: Journaux d'un environnement du projet (Loki)
+      operationId: getProjectsNameLogs
+      description: Réservé à l'équipe du projet et aux admins (un journal peut contenir des données sensibles).
+      x-symphony-role: developer
+      parameters:
+        - { $ref: "#/components/parameters/name" }
+        - { name: environment, in: query, schema: { type: string } }
+        - { name: errors, in: query, schema: { type: boolean }, description: Lignes d'erreur seulement }
+        - { name: q, in: query, schema: { type: string }, description: Texte cherché }
+        - { name: since, in: query, schema: { type: string, examples: [1h, 24h] }, description: "Durée, 168h max. ; défaut 1h" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "200":
+          description: Les lignes, les plus récentes d'abord
+          content: { application/json: { schema: { type: array, items: { type: object, properties: { time: { type: string, format: date-time }, line: { type: string } } } } } }
 
   /api/v1/environments:
     get:
@@ -910,6 +952,33 @@ components:
         task_id: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ServiceHealth:
+      type: object
+      properties:
+        environment: { type: string }
+        runtime: { type: string }
+        metrics_provider: { type: string, description: Vide sans métriques pour ce runtime }
+        logs_provider: { type: string }
+        error: { type: string }
+        signals:
+          type: object
+          properties:
+            up: { type: [number, "null"] }
+            request_rate: { type: [number, "null"], description: Requêtes par seconde (5 min) }
+            error_ratio: { type: [number, "null"], description: Part de réponses 5xx (5 min) }
+            latency_p99: { type: [number, "null"], description: Secondes }
+            availability: { type: [number, "null"], description: Sur la fenêtre des SLO }
+            window: { type: string, examples: [30d] }
+            query: { type: string }
+            requests: { type: array, items: { type: object, properties: { time: { type: string, format: date-time }, value: { type: number } } } }
+        slo:
+          type: object
+          properties:
+            availability_target: { type: number }
+            latency_p99_target: { type: number }
+            availability_met: { type: boolean }
+            latency_met: { type: boolean }
+            error_budget_left: { type: number }
     ProjectSecrets:
       type: object
       properties:

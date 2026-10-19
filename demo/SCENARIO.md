@@ -168,6 +168,22 @@ Une fiche qui viserait `secret://vault/symphony/gitlab#token` (le jeton de Symph
 secrets d'un autre projet ferait échouer le déploiement : un projet ne lit que
 `apps/<projet>/`.
 
+## 3 quinquies. La santé des services (1 min)
+
+Sous chaque environnement sur Kubernetes, le panneau d'un projet montre son trafic, son
+taux d'erreurs, sa latence p99 et la courbe des requêtes de la dernière heure, lus dans
+le Prometheus de k3s ; avec les SLO de sa fiche (`payment-api` : 99,99 % et 200 ms), la
+disponibilité sur 7 jours et le budget d'erreur restant. Quelques requêtes suffisent à
+le faire bouger :
+
+```bash
+for i in $(seq 200); do curl -s -o /dev/null http://payment-api-production.localhost:8081/; done
+```
+
+**Journaux** (pour l'équipe du projet) : les dernières lignes du service, envoyées à Loki
+par Alloy, filtrées sur les erreurs ou sur un texte. Symphony n'a installé ni configuré
+Prometheus ni Loki : il pose des labels et des annotations sur les pods, et les lit.
+
 ## 3 quater. Où tourne quoi, et revenir en arrière (1 min)
 
 La page **Versions** croise projets et environnements : la version de chaque projet dans

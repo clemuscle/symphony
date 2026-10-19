@@ -62,6 +62,7 @@
           @click="promote(e.name)">
           <AppIcon name="promote" /> Promouvoir depuis {{ project.environments[i - 1].name }}
         </button>
+        <ServiceHealth v-if="healthOf(e.name)" :project="project.name" :health="healthOf(e.name)!" :can-logs="allowed" />
         <ReleaseHistory :project="project.name" :environment="e.name" :releases="releases"
           :current="byEnv(e.name)?.image" :allowed="allowed" :needs-approval="e.approval === 'lead' && !canApprove(project.team)" />
       </div>
@@ -86,6 +87,7 @@
         <code class="deploy-image">{{ d.image }}</code>
       </div>
       <div class="muted small" v-if="!deployments.length">Aucun déploiement.</div>
+      <ServiceHealth v-if="healthOf('')" :project="project.name" :health="healthOf('')!" :can-logs="allowed" />
       <ReleaseHistory :project="project.name" environment="" :releases="releases"
         :current="deployments[0]?.image" :allowed="allowed" />
       <RouterLink v-if="allowed" :to="{ path: '/deployments', query: { project: project.name } }" class="btn-ghost block">
@@ -179,10 +181,11 @@ import AppIcon from './AppIcon.vue'
 import { formatValue } from '../lib/parameters'
 import { can, canApprove, canOperate } from '../stores/session'
 import { activeTaskFor, allTasks, taskStore, trackTask } from '../stores/tasks'
-import type { Deployment, Project, Release } from '../types'
+import type { Deployment, Project, Release, ServiceHealth as Health } from '../types'
 import DayTwoAction from './DayTwoAction.vue'
 import ProjectSecrets from './ProjectSecrets.vue'
 import ReleaseHistory from './ReleaseHistory.vue'
+import ServiceHealth from './ServiceHealth.vue'
 import TaskProgress from './TaskProgress.vue'
 
 const props = defineProps<{ project: Project; deployments: Deployment[] }>()
@@ -230,6 +233,21 @@ async function loadReleases() {
 const finishedDeploys = computed(() => allTasks.value.filter(t =>
   t.kind === 'deploy' && t.resource === props.project.name && (t.status === 'SUCCESS' || t.status === 'FAILED')).length)
 watch([() => props.project.name, finishedDeploys], loadReleases, { immediate: true })
+
+// Santé de chaque environnement (métriques du runtime), relue toutes les 30 s
+const health = ref<Health[]>([])
+const healthOf = (env: string) => health.value.find(h => h.environment === env)
+async function loadHealth() {
+  if (visitMode) return
+  try {
+    const { data } = await api.projectHealth(props.project.name)
+    health.value = data ?? []
+  } catch { health.value = [] }
+}
+let healthTimer: ReturnType<typeof setInterval> | undefined
+watch(() => props.project.name, () => { health.value = []; loadHealth() }, { immediate: true })
+healthTimer = setInterval(loadHealth, 30000)
+onUnmounted(() => clearInterval(healthTimer))
 
 // Relance manuelle de la pipeline (projet sans fiche) : suivie par sondage
 const pipeline = ref<{ id: string; status: string } | null>(null)

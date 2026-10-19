@@ -139,6 +139,13 @@ providers:
       config:
         socket: tcp://docker-proxy:2375 # ou /var/run/docker.sock (défaut)
         health_timeout: 2m # attente maximale de l'état healthy (durée Go) ; défaut 2m
+        # Observabilité des services de ce runtime : un provider prometheus
+        # (métriques) et un loki (journaux) de providers.observability ;
+        # absents : rien. Pour Docker, un Prometheus qui découvre les
+        # conteneurs (docker_sd) recopie les labels symphony.project et
+        # symphony.environment en symphony_project, symphony_environment.
+        metrics: ""
+        logs: ""
     # Kubernetes en GitOps : Symphony commite les manifests dans un repo de
     # déploiement et pilote Argo CD ; jamais d'appel à l'API Kubernetes
     - id: argocd
@@ -162,6 +169,33 @@ providers:
         # qui lit le même coffre ; vide : les secrets ne sont pas acceptés
         secret_store: symphony-vault
         secret_store_provider: vault # provider de secrets de ce coffre ; défaut vault
+        # Observabilité : les pods portent symphony/project et
+        # symphony/environment, et les annotations prometheus.io/scrape, port
+        # et path quand la fiche déclare ses métriques (symphony.io/metrics-path)
+        metrics: prometheus # provider prometheus de providers.observability
+        logs: loki # provider loki
+
+  # ─── Observabilité : métriques et journaux des services ────────────────────
+  # Chaque runtime désigne les siens (clés metrics et logs ci-dessus). Par
+  # convention, les séries et les flux d'un service portent symphony_project
+  # et symphony_environment (labels de ses pods, symphony/project et
+  # symphony/environment, posés par le runtime argocd), et ses métriques
+  # sont http_requests_total{code} et http_request_duration_seconds (stacks
+  # officielles). La fiche d'un projet peut changer le sélecteur et les
+  # requêtes (annotations symphony.io/prometheus-…, symphony.io/loki-selector).
+  observability:
+    - id: prometheus
+      type: prometheus
+      config:
+        url: http://prometheus-server.monitoring # requis : vu par Symphony
+        token: secret://vault/symphony/prometheus#token # Bearer, facultatif
+        slo_window: 30d # fenêtre de la disponibilité et du budget d'erreur ; défaut 30d
+    - id: loki
+      type: loki
+      config:
+        url: http://loki.monitoring:3100 # requis
+        token: secret://vault/symphony/loki#token # Bearer, facultatif
+        tenant: equipe # X-Scope-OrgID d'un Loki multi-tenant, facultatif
 
   # ─── Notifications : canaux où prévenir les équipes ───────────────────────
   # Un provider par canal, choisi par équipe dans la section notifications.

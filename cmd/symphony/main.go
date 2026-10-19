@@ -125,6 +125,14 @@ func main() {
 	}
 	appSecrets := handlers.NewAppSecrets(appSecretsID)
 
+	// Métriques et journaux des services, par runtime
+	bindings, err := buildObservability(resolved, providers)
+	if err != nil {
+		slog.Error("configuration", "error", err)
+		os.Exit(1)
+	}
+	observability := handlers.NewObservability(bindings)
+
 	// Catalogue : la fiche de chaque projet, lue dans son repo
 	store := catalogue.NewStore()
 	syncer := gitops.NewSyncer(providers, store, projectRefs(db), catalogueFile(cfg))
@@ -171,19 +179,20 @@ func main() {
 
 	// Configuration rechargée à chaud
 	watcher := &configWatcher{
-		source:     source,
-		providers:  providers,
-		syncer:     syncer,
-		discovery:  discoverer,
-		stacks:     stackLoader,
-		security:   security,
-		webhooks:   hooks,
-		envs:       envs,
-		notifier:   notifier,
-		appSecrets: appSecrets,
-		codec:      codec,
-		interval:   15 * time.Second,
-		last:       raw,
+		source:        source,
+		providers:     providers,
+		syncer:        syncer,
+		discovery:     discoverer,
+		stacks:        stackLoader,
+		security:      security,
+		webhooks:      hooks,
+		envs:          envs,
+		notifier:      notifier,
+		appSecrets:    appSecrets,
+		observability: observability,
+		codec:         codec,
+		interval:      15 * time.Second,
+		last:          raw,
 
 		fingerprint: fingerprint(resolved),
 		resubscribe: resubscribeWebhooks(db, providers),
@@ -195,7 +204,7 @@ func main() {
 	addr := ":" + getEnv("PORT", "8080")
 	slog.Info("Symphony démarré", "addr", addr)
 
-	if err := http.ListenAndServe(addr, api.NewServer(providers, store, db, syncer, discoverer, stackLoader, security, runner, hooks, envs, notifier, appSecrets, watcher.Status)); err != nil {
+	if err := http.ListenAndServe(addr, api.NewServer(providers, store, db, syncer, discoverer, stackLoader, security, runner, hooks, envs, notifier, appSecrets, observability, watcher.Status)); err != nil {
 		slog.Error("serveur HTTP", "error", err)
 		os.Exit(1)
 	}

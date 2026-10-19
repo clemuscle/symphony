@@ -89,6 +89,17 @@ spec:
     - path: cmd/metrics.go
       when: { metrics: true }
 
+  # Métriques Prometheus du service : leur chemin ({{params.x}} remplacés),
+  # écrit dans la fiche (annotation symphony.io/metrics-path) s'il remplit
+  # when (facultatif). Sur Kubernetes, le runtime argocd fait scruter les pods
+  # (annotations prometheus.io/scrape, port, path) ; la page du projet lit le
+  # taux d'erreurs, la latence p99 et les SLO dans Prometheus, à partir de
+  # http_requests_total{code} et http_request_duration_seconds. Absent : pas
+  # de métriques.
+  metrics:
+    path: "{{params.metrics_path}}"
+    when: { metrics: true }
+
   # Manifests Kubernetes du service, dans le repo créé : une base Kustomize
   # (son dossier, avec kustomization.yaml) ou un chart Helm, l'un ou l'autre :
   # helm: deploy/chart

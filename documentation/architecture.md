@@ -383,6 +383,30 @@ et la date d'écriture ; l'audit nomme le secret et la clé. Le provider doit sa
 jetons (`symphony/*`) restent en lecture. Supprimer un projet supprime ses secrets
 (étape « Secrets »), sauf pour un projet découvert, qui les garde comme son repo.
 
+### Observabilité des services (providers `observability`)
+
+Un provider `prometheus` lit les métriques, un provider `loki` les journaux ; chaque
+runtime désigne les siens (clés `metrics` et `logs`), puisqu'un Prometheus observe en
+général un cluster. Par convention, les séries et les flux d'un service portent
+`symphony_project` et `symphony_environment` : le runtime `argocd` pose les labels
+`symphony/project` et `symphony/environment` sur les pods (manifests générés, valeur
+`podLabels` d'un chart, labels de templates d'une base Kustomize), que la configuration
+usuelle de Prometheus (job `kubernetes-pods`) et un collecteur de journaux (Alloy en
+démo) recopient. Quand la fiche déclare ses métriques (`symphony.io/metrics-path`,
+écrite à la création depuis `spec.metrics` de la stack), le runtime ajoute les
+annotations `prometheus.io/scrape`, `port` et `path`.
+
+`GET /api/v1/projects/{nom}/health` rend, par environnement : instances qui répondent,
+requêtes par seconde, part de 5xx et latence p99 sur 5 min (à partir de
+`http_requests_total{code}` et `http_request_duration_seconds`), disponibilité sur la
+fenêtre des SLO (`slo_window`, 30 jours par défaut), et l'état face aux objectifs de la
+fiche (`spec.slo` : disponibilité, latence p99, budget d'erreur restant). Une fiche peut
+changer le sélecteur ou les requêtes (`symphony.io/prometheus-selector`, `-request-rate`,
+`-error-ratio`, `-latency-p99`, où `{{selector}}` est remplacé). Un provider en erreur ne
+fait pas échouer la page : l'environnement porte un message sans détail (journalisé avec
+l'identifiant de la requête). Les journaux (`…/logs`, Loki, filtre d'erreurs, texte,
+profondeur jusqu'à 7 jours) sont réservés à l'équipe du projet, comme ceux du runtime.
+
 ### Déployer sur Kubernetes (runtime `argocd`, GitOps)
 
 Le runtime d'un projet vient de sa stack (`spec.providers.runtime`) ; le formulaire
@@ -570,6 +594,8 @@ implémentations n'en savent rien.
 | Approbation = attente d'une tâche, au lieu d'un objet à part | même mécanique que l'attente d'une pipeline (reprise au redémarrage, flux SSE, audit) ; la demande garde exactement ce qui sera déployé ; le projet reste occupé, rien ne peut le supprimer ou le redéployer entre-temps | une table de demandes à valider puis convertir en tâche |
 | Lead par groupe de rôle + équipe | même modèle que developer et admin, rien de plus à configurer dans l'annuaire ; marche avec tout fournisseur OIDC | sous-groupe par équipe (`/payments/leads` : dépend de la hiérarchie de l'annuaire), liste de leads dans la configuration (doublonne l'annuaire) |
 | Secrets des applis écrits par Symphony, avec le même AppRole étendu à `apps/*` | l'équipe n'a besoin ni d'accès au coffre ni de savoir s'en servir ; le chemin `apps/<projet>/` est imposé, donc un projet ne lit et n'écrit que les siens ; une identité de moins à gérer | accès direct des équipes au coffre (une politique par équipe à tenir), identifiants d'écriture séparés (plus sûr, une configuration de plus) |
+| Observabilité par convention de labels, requêtes surchargeables dans la fiche | un service des stacks officielles est observé sans rien écrire ; un service existant garde ses métriques et ses labels, sa fiche dit comment les lire ; Symphony lit Prometheus et Loki, il n'en installe ni n'en configure | requêtes déclarées par chaque stack (rien d'implicite, mais chaque stack doit les écrire) ; tableaux Grafana générés |
+| Providers de métriques et de journaux désignés par runtime | un Prometheus observe un cluster (ou des hôtes Docker) : le runtime est le bon grain | un provider global (faux dès deux clusters) |
 | Notifications par webhooks entrants, un provider par canal | aucune app à installer ni jeton d'API à gérer ; le canal de chaque équipe se choisit dans la configuration, dans Git ; l'URL reste un secret (`secret://`) | API Slack/Teams (app OAuth, jeton bot), canal déclaré dans la fiche du projet (écrite par quiconque a le repo) |
 | Tâches en base, étapes rejouables | une opération longue survit à un redémarrage ; pas de file externe à opérer | Redis, NATS, Temporal (une brique de plus pour un seul binaire) |
 | Webhooks de pipeline + sondage de secours | l'avancement arrive en direct, sans dépendre d'un webhook qui peut se perdre ou ne pas exister (GitHub en local) | sondage seul (lent), webhooks seuls (fragile) |

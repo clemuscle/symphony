@@ -246,3 +246,21 @@ func (n notifications) Check() (string, error) {
 func (n notifications) Notify(msg provider.Notification) error {
 	return call0("notifications", n.ID(), "Notify", func() error { return n.NotificationProvider.Notify(msg) })
 }
+
+type observability struct{ provider.ObservabilityProvider }
+
+func Observability(p provider.ObservabilityProvider) provider.ObservabilityProvider {
+	return observability{p}
+}
+
+func (o observability) Check() (string, error) {
+	return call("observability", o.ID(), "Check", o.ObservabilityProvider.Check)
+}
+
+func (o observability) Signals(q provider.SignalQuery) (*provider.Signals, error) {
+	return call("observability", o.ID(), "Signals", func() (*provider.Signals, error) { return o.ObservabilityProvider.Signals(q) })
+}
+
+func (o observability) Logs(q provider.LogQuery) ([]provider.LogLine, error) {
+	return call("observability", o.ID(), "Logs", func() ([]provider.LogLine, error) { return o.ObservabilityProvider.Logs(q) })
+}

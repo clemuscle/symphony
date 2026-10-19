@@ -43,6 +43,7 @@ func NewServer(
 	envs *environments.Holder,
 	notifier *notify.Dispatcher,
 	appSecrets *handlers.AppSecrets,
+	observability *handlers.Observability,
 	configStatus func() config.Status,
 ) http.Handler {
 	s := &Server{
@@ -103,6 +104,9 @@ func NewServer(
 		r.With(developer).Get("/projects/{name}/secrets", handlers.ListProjectSecrets(providers, db, appSecrets))
 		r.With(developer).Put("/projects/{name}/secrets/{secret}", handlers.PutProjectSecret(providers, db, appSecrets))
 		r.With(developer).Delete("/projects/{name}/secrets/{secret}", handlers.DeleteProjectSecret(providers, db, appSecrets))
+		// Observabilité : santé et SLO pour tous ; journaux pour l'équipe
+		r.With(viewer).Get("/projects/{name}/health", handlers.ProjectHealth(providers, db, store, stacks, envs, observability))
+		r.With(developer).Get("/projects/{name}/logs", handlers.ProjectLogs(providers, db, store, stacks, envs, observability))
 
 		// Environnements (staging, production…), dans l'ordre de promotion
 		r.With(viewer).Get("/environments", handlers.ListEnvironments(envs))

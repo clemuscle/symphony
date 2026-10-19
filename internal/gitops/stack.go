@@ -61,6 +61,8 @@ type Stack struct {
 	Kubernetes *Kubernetes `json:"kubernetes,omitempty"`
 	// Infra : l'infra du service (manifests d'opérateurs), appliquée avec lui
 	Infra *catalogue.Infra `json:"infra,omitempty"`
+	// Metrics : où le service expose ses métriques Prometheus
+	Metrics *MetricsRule `json:"metrics,omitempty"`
 	// Legacy : décrite par template.yaml (kind GoldenPath), à renommer
 	Legacy bool `json:"-"`
 }
@@ -70,6 +72,13 @@ type Stack struct {
 type FileRule struct {
 	Path string `yaml:"path" json:"path"`
 	When When   `yaml:"when" json:"when"`
+}
+
+// MetricsRule : chemin des métriques Prometheus du service ({{params.x}}
+// remplacés), s'il en expose selon ses paramètres (when, facultatif)
+type MetricsRule struct {
+	Path string `yaml:"path" json:"path"`
+	When When   `yaml:"when,omitempty" json:"when,omitempty"`
 }
 
 // Kubernetes : chart Helm ou base Kustomize du service, dans son repo. Le
@@ -111,6 +120,7 @@ type stackDoc struct {
 		Files        []FileRule        `yaml:"files"`
 		Kubernetes   *Kubernetes       `yaml:"kubernetes"`
 		Infra        *catalogue.Infra  `yaml:"infra"`
+		Metrics      *MetricsRule      `yaml:"metrics"`
 	} `yaml:"spec"`
 }
 
@@ -214,6 +224,15 @@ func parseStack(dir, file, content string) (Stack, error) {
 		}
 	}
 
+	if m := doc.Spec.Metrics; m != nil {
+		if !strings.HasPrefix(m.Path, "/") && !strings.HasPrefix(m.Path, "{{params.") {
+			return Stack{}, fmt.Errorf("spec.metrics.path %q : chemin HTTP attendu (ex. /metrics)", m.Path)
+		}
+		if err := params.checkWhen(m.When, len(doc.Spec.Parameters)); err != nil {
+			return Stack{}, fmt.Errorf("spec.metrics.when: %w", err)
+		}
+	}
+
 	title := doc.Metadata.Title
 	if title == "" {
 		title = name
@@ -243,6 +262,7 @@ func parseStack(dir, file, content string) (Stack, error) {
 		Files:        doc.Spec.Files,
 		Kubernetes:   doc.Spec.Kubernetes,
 		Infra:        doc.Spec.Infra,
+		Metrics:      doc.Spec.Metrics,
 		Legacy:       legacy,
 	}, nil
 }
@@ -457,6 +477,19 @@ func CheckInfra(in *catalogue.Infra) error {
 		}
 	}
 	return nil
+}
+
+// MetricsPath : le chemin des métriques du service créé avec ces paramètres,
+// vide s'il n'en expose pas
+func (s Stack) MetricsPath(params map[string]any) string {
+	if s.Metrics == nil || (len(s.Metrics.When) > 0 && !s.Metrics.When.Match(params)) {
+		return ""
+	}
+	p := strings.NewReplacer(s.ParamPlaceholders(params)...).Replace(s.Metrics.Path)
+	if !strings.HasPrefix(p, "/") {
+		return "" // paramètre mal saisi : pas de scrape plutôt qu'un chemin faux
+	}
+	return p
 }
 
 // InfraKept : l'infra de la stack, si son dossier est dans les fichiers du

@@ -1,7 +1,7 @@
 import axios, { AxiosError } from 'axios'
 import type {
   AdminStatus, Approval, AuditEntry, CreateProjectRequest, Deployment, DeployRequest, Environment, IdentityGroups, Stack,
-  Me, Pipeline, Project, ProjectImage, ProjectSecrets, ProviderCheck, Release, Task,
+  LogLine, Me, Pipeline, Project, ProjectImage, ProjectSecrets, ProviderCheck, Release, ServiceHealth, Task,
 } from './types'
 import { visitAdapter } from './visit/adapter'
 
@@ -63,6 +63,11 @@ export const api = {
   listProjects: () => http.get<Project[]>('/api/v1/projects'),
   deleteProject: (name: string) => http.delete<Task>(`/api/v1/projects/${name}`),
   getProjectImage: (name: string) => http.get<ProjectImage>(`/api/v1/projects/${name}/image`),
+
+  // Observabilité : santé et SLO par environnement, journaux (Loki)
+  projectHealth: (project: string) => http.get<ServiceHealth[]>(`/api/v1/projects/${project}/health`),
+  projectLogs: (project: string, params: { environment: string; errors?: boolean; q?: string; since?: string; limit?: number }) =>
+    http.get<LogLine[]>(`/api/v1/projects/${project}/logs`, { params }),
 
   // Secrets du projet (self-service) : la valeur part, ne revient jamais
   listSecrets: (project: string) => http.get<ProjectSecrets>(`/api/v1/projects/${project}/secrets`),

@@ -22,6 +22,7 @@ type providerSet struct {
 	secrets  map[string]SecretsProvider
 	identity map[string]IdentityProvider
 	notify   map[string]NotificationProvider
+	observe  map[string]ObservabilityProvider
 
 	defaultSCM      string
 	defaultCI       string
@@ -40,6 +41,7 @@ func NewRegistry() *Registry {
 		secrets:  make(map[string]SecretsProvider),
 		identity: make(map[string]IdentityProvider),
 		notify:   make(map[string]NotificationProvider),
+		observe:  make(map[string]ObservabilityProvider),
 	}}
 }
 
@@ -117,6 +119,14 @@ func (r *Registry) RegisterNotifications(p NotificationProvider) {
 	r.set.notify[p.ID()] = p
 }
 
+// RegisterObservability : pas de provider par défaut, chaque runtime désigne
+// les siens (clés metrics et logs)
+func (r *Registry) RegisterObservability(p ObservabilityProvider) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.set.observe[p.ID()] = p
+}
+
 func (r *Registry) current() *providerSet {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -171,6 +181,11 @@ func (r *Registry) Notifications(id string) (NotificationProvider, error) {
 	return lookup("notifications", s.notify, id, "")
 }
 
+func (r *Registry) Observability(id string) (ObservabilityProvider, error) {
+	s := r.current()
+	return lookup("observability", s.observe, id, "")
+}
+
 func sortedIDs[P any](m map[string]P) []string {
 	ids := make([]string, 0, len(m))
 	for id := range m {
@@ -189,9 +204,12 @@ func (r *Registry) ListIdentity() []string   { return sortedIDs(r.current().iden
 func (r *Registry) ListNotifications() []string {
 	return sortedIDs(r.current().notify)
 }
+func (r *Registry) ListObservability() []string {
+	return sortedIDs(r.current().observe)
+}
 
 // Entry : un provider en place, avec sa section (scm, ci, registry, runtime,
-// secrets, identity, notifications) et sa vérification
+// secrets, identity, notifications, observability) et sa vérification
 type Entry struct {
 	Kind    string
 	ID      string
@@ -215,5 +233,6 @@ func (r *Registry) Entries() []Entry {
 	add("secrets", sortedIDs(s.secrets), s.defaultSecrets, func(id string) func() (string, error) { return s.secrets[id].Check })
 	add("identity", sortedIDs(s.identity), s.defaultIdentity, func(id string) func() (string, error) { return s.identity[id].Check })
 	add("notifications", sortedIDs(s.notify), "", func(id string) func() (string, error) { return s.notify[id].Check })
+	add("observability", sortedIDs(s.observe), "", func(id string) func() (string, error) { return s.observe[id].Check })
 	return out
 }
