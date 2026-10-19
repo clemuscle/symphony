@@ -40,6 +40,7 @@ type TaskDeps struct {
 	Store     *catalogue.Store // fiches : variables des applications
 	Envs      *environments.Holder
 	Notify    *notify.Dispatcher // nil : pas de notifications
+	Secrets   *AppSecrets        // secrets des applis en self-service ; nil : aucun
 }
 
 // startupTimeout : délai pour qu'un service déployé soit prêt (pull de
@@ -60,6 +61,7 @@ func RegisterTasks(r *tasks.Runner, d TaskDeps) {
 	}})
 	r.Register(tasks.Definition{Kind: KindDeleteProject, Steps: []tasks.Step{
 		{Label: "Déploiements", Run: d.deleteDeployments},
+		{Label: "Secrets", Run: d.deleteSecrets},
 		{Label: "Repo et images", Run: d.deleteRepo},
 		{Label: "Fiche catalogue", Run: d.deleteCatalogue},
 		{Label: "Projet", Run: d.deleteRecord},

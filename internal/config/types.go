@@ -31,6 +31,15 @@ type Config struct {
 	// Notifications : canaux de chaque équipe (providers.notifications) ;
 	// absent : personne n'est prévenu hors de Symphony
 	Notifications *NotificationsConfig `yaml:"notifications"`
+	// AppSecrets : coffre où les équipes écrivent les secrets de leurs
+	// applis depuis Symphony ; absent : secrets écrits hors de Symphony
+	AppSecrets *AppSecretsConfig `yaml:"app_secrets"`
+}
+
+// AppSecretsConfig : secrets des applis en self-service, écrits sous
+// apps/<projet>/ du provider de secrets désigné
+type AppSecretsConfig struct {
+	Provider string `yaml:"provider"` // id de providers.secrets (vault…)
 }
 
 // NotificationsConfig : où Symphony prévient chaque équipe (approbations,

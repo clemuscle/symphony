@@ -297,8 +297,8 @@ précédente.
 
 ## v0.16 — Exploiter ses services
 
-- [ ] Secrets en self-service (Vault ou OpenBao, Secrets Kubernetes / SOPS), écrits sous
-      `apps/<projet>/` et jamais réaffichés
+- [x] Secrets en self-service (Vault ou OpenBao), écrits sous `apps/<projet>/` et jamais
+      réaffichés ; Secrets Kubernetes / SOPS quand un utilisateur tout Kubernetes le demandera
 - [ ] Provider d'observabilité (Prometheus, Loki) : état, erreurs, latence et SLO par
       service et environnement
 - [ ] Runtime Docker prêt pour la production : hôtes distants, TLS, reverse proxy

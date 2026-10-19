@@ -471,13 +471,14 @@ put_secret symphony/notifications --arg webhook_url "${SLACK_WEBHOOK_URL:-https:
 # Secret d'application (démo) : référencé par la fiche de payment-api
 put_secret apps/payment-api/db --arg password "$APP_DB_PASSWORD"
 
-# AppRole de Symphony : lecture seule de secret/symphony/* (ses jetons) et de
-# secret/apps/* (secrets des applis, résolus au déploiement sur Docker)
+# AppRole de Symphony : lecture seule de secret/symphony/* (ses jetons) ;
+# secret/apps/* en lecture (secrets des applis, résolus au déploiement sur
+# Docker) et en écriture (les équipes y écrivent depuis Symphony, app_secrets)
 approle_login() {
   jq -n --arg r "$VAULT_ROLE_ID" --arg s "$VAULT_SECRET_ID" '{role_id: $r, secret_id: $s}' \
     | curl -sf --data @- "$VAULT_URL/v1/auth/approle/login" | jq -e .auth.client_token >/dev/null 2>&1
 }
-jq -n '{policy: "path \"secret/data/symphony/*\" { capabilities = [\"read\"] }\npath \"secret/data/apps/*\" { capabilities = [\"read\"] }"}' \
+jq -n '{policy: "path \"secret/data/symphony/*\" { capabilities = [\"read\"] }\npath \"secret/data/apps/*\" { capabilities = [\"create\", \"read\", \"update\", \"delete\"] }\npath \"secret/metadata/apps/*\" { capabilities = [\"list\", \"read\", \"delete\"] }"}' \
   | vault -X PUT --data @- "$VAULT_URL/v1/sys/policies/acl/symphony" >/dev/null
 if [ -n "$VAULT_ROLE_ID" ] && approle_login; then
   ok "AppRole de Symphony déjà en place"
@@ -490,7 +491,7 @@ else
   VAULT_SECRET_ID=$(vault -X POST "$VAULT_URL/v1/auth/approle/role/symphony/secret-id" | jq -r '.data.secret_id // empty')
   [ -n "$VAULT_ROLE_ID" ] && [ -n "$VAULT_SECRET_ID" ] && approle_login || fail "création de l'AppRole de Symphony impossible"
   write_env
-  ok "AppRole de Symphony créé (lecture de secret/symphony/*)"
+  ok "AppRole de Symphony créé (lecture de secret/symphony/*, secrets des applis sous secret/apps/*)"
 fi
 ok "Vault prêt : $VAULT_URL (secrets de Symphony sous secret/symphony/, des applis sous secret/apps/)"
 

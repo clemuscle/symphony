@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/api/handlers"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/config"
 	"github.com/clemuscle/symphony/internal/environments"
@@ -194,8 +195,10 @@ type configWatcher struct {
 	webhooks  *webhook.Holder
 	envs      *environments.Holder
 	notifier  *notify.Dispatcher
-	codec     *auth.Codec
-	interval  time.Duration
+	// appSecrets : provider des secrets des applis en self-service
+	appSecrets *handlers.AppSecrets
+	codec      *auth.Codec
+	interval   time.Duration
 
 	last        []byte // dernier contenu traité (appliqué ou refusé)
 	refused     bool   // le dernier contenu traité a été refusé
@@ -355,6 +358,10 @@ func (w *configWatcher) apply(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	appSecrets, err := buildAppSecrets(resolved, next)
+	if err != nil {
+		return err
+	}
 	w.fingerprint = fingerprint(resolved)
 	old := w.webhooks.Get()
 	w.providers.Replace(next)
@@ -365,6 +372,9 @@ func (w *configWatcher) apply(cfg *config.Config) error {
 	}
 	if w.notifier != nil {
 		w.notifier.Set(notifications)
+	}
+	if w.appSecrets != nil {
+		w.appSecrets.Set(appSecrets)
 	}
 	if hooks.Enabled() && (old.URL != hooks.URL || old.Secret != hooks.Secret) && w.resubscribe != nil {
 		go w.resubscribe(hooks)

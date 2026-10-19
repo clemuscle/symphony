@@ -222,8 +222,25 @@ type SecretsProvider interface {
 	// Get renvoie la valeur key du secret path ; ErrNotFound si l'un ou
 	// l'autre est absent. Pour env, path est le nom de la variable.
 	Get(path, key string) (string, error)
+	// Secrets des applis en self-service (Vault, OpenBao) ; ErrUnsupported
+	// pour un provider en lecture seule (env).
+	// ListSecrets : les secrets directement sous le dossier prefix, avec
+	// leurs clés, jamais leurs valeurs (vide si le dossier n'existe pas)
+	ListSecrets(prefix string) ([]SecretInfo, error)
+	// PutSecret ajoute ou remplace la clé key du secret path
+	PutSecret(path, key, value string) error
+	// DeleteSecret retire la clé key du secret path ; key vide, ou dernière
+	// clé : le secret entier, toutes ses versions
+	DeleteSecret(path, key string) error
 	// Check : le provider répond et accepte ses identifiants (check.go)
 	Check() (string, error)
+}
+
+// SecretInfo : un secret et ses clés, sans les valeurs
+type SecretInfo struct {
+	Name      string     `json:"name"` // dernier élément du chemin
+	Keys      []string   `json:"keys"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"` // KV v2 seulement
 }
 
 // ─── NOTIFICATIONS ────────────────────────────────────────────────────────────

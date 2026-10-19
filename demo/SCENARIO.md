@@ -157,6 +157,13 @@ le cluster :
 kubectl -n symphony-apps get externalsecret,secret payment-api-production-env
 ```
 
+**Les secrets, sans accès au coffre.** Dans le panneau de `payment-api` (en bob), la
+section **Secrets** liste `db` et sa clé `#password`, citée par `DB_PASSWORD` en staging
+et en production ; la valeur n'apparaît nulle part. Ajouter une clé (nom `stripe`, clé
+`api_key`, une valeur) : Symphony l'écrit dans Vault sous `apps/payment-api/stripe` et
+donne la référence à coller dans la fiche (`secret://vault/apps/payment-api/stripe#api_key`).
+Une variable de la fiche qui cite une clé absente est signalée avant le déploiement.
+
 Une fiche qui viserait `secret://vault/symphony/gitlab#token` (le jeton de Symphony) ou les
 secrets d'un autre projet ferait échouer le déploiement : un projet ne lit que
 `apps/<projet>/`.

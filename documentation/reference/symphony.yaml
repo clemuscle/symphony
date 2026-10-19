@@ -197,6 +197,18 @@ environments:
     protected: true
     approval: lead
 
+# ─── Secrets des applis en self-service ───────────────────────────────────────
+# L'équipe d'un projet (developer, lead ou admin) écrit ses secrets depuis
+# Symphony, dans ce provider de secrets, sous apps/<projet>/<nom> ; la fiche les
+# cite (secret://vault/apps/<projet>/<nom>#<clé>). Les valeurs ne sont jamais
+# réaffichées, ni journalisées. Supprimer un projet supprime ses secrets (pas
+# ceux d'un projet découvert). Le provider doit savoir écrire (vault : KV v1
+# ou v2, Vault ou OpenBao), avec une politique qui permet create, update,
+# read, delete et list sur <montage>/data/apps/* et <montage>/metadata/apps/*.
+# Absent : les secrets s'écrivent hors de Symphony.
+app_secrets:
+  provider: vault # requis : id de providers.secrets (pas env)
+
 # ─── Notifications des équipes ────────────────────────────────────────────────
 # Approbation demandée, approuvée ou refusée ; déploiement réussi ou échoué ;
 # échec d'une autre tâche d'un projet. Chaque équipe (de l'annuaire) désigne

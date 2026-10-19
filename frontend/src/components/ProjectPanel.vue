@@ -96,6 +96,9 @@
       </div>
     </section>
 
+    <!-- Secrets de l'appli : réservés à l'équipe (l'API refuse aux autres) -->
+    <ProjectSecrets v-if="allowed && !visitMode" :project="project.name" :service="svc ?? null" />
+
     <template v-if="svc">
       <section>
         <h4>Équipe</h4>
@@ -170,7 +173,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { api, errorMessage } from '../api'
+import { api, errorMessage, visitMode } from '../api'
 import { ficheURL, healthDot, lifecycle, lifecycleLabel, pipelinesURL, repoWebURL, runtimeKind, runtimeLabel, tier } from '../lib/projects'
 import AppIcon from './AppIcon.vue'
 import { formatValue } from '../lib/parameters'
@@ -178,6 +181,7 @@ import { can, canApprove, canOperate } from '../stores/session'
 import { activeTaskFor, allTasks, taskStore, trackTask } from '../stores/tasks'
 import type { Deployment, Project, Release } from '../types'
 import DayTwoAction from './DayTwoAction.vue'
+import ProjectSecrets from './ProjectSecrets.vue'
 import ReleaseHistory from './ReleaseHistory.vue'
 import TaskProgress from './TaskProgress.vue'
 

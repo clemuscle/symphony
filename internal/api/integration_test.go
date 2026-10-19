@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -25,19 +26,6 @@ import (
 	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/clemuscle/symphony/internal/webhook"
 )
-
-// vault : coffre de secrets en mémoire, au format des références secret://
-type vault map[string]string
-
-func (v vault) ID() string             { return "vault" }
-func (v vault) Type() string           { return "fake" }
-func (v vault) Check() (string, error) { return "", nil }
-func (v vault) Get(path, key string) (string, error) {
-	if s, ok := v[path+"#"+key]; ok {
-		return s, nil
-	}
-	return "", provider.ErrNotFound
-}
 
 // stack minimale avec des paramètres, poussée dans le repo de stacks de la forge
 var stackFiles = map[string]string{
@@ -116,7 +104,9 @@ func TestIntegration(t *testing.T) {
 	}
 
 	name := fmt.Sprintf("it-%d", time.Now().UnixNano()%1e9)
-	providers.RegisterSecrets(vault{"apps/" + name + "/db#password": "s3cr3t-db"}, true)
+	vault := fake.NewSecrets("vault")
+	providers.RegisterSecrets(vault, true)
+	appSecrets := handlers.NewAppSecrets("vault")
 
 	store := catalogue.NewStore()
 	syncer := gitops.NewSyncer(providers, store, func() ([]gitops.ProjectRef, error) {
@@ -136,6 +126,7 @@ func TestIntegration(t *testing.T) {
 	hooks := webhook.NewHolder(nil)
 	handlers.RegisterTasks(runner, handlers.TaskDeps{
 		Providers: providers, DB: db, Stacks: stacks, Syncer: syncer, Webhooks: hooks, Store: store, Envs: envs,
+		Secrets: appSecrets,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -143,7 +134,7 @@ func TestIntegration(t *testing.T) {
 
 	discovery := gitops.NewDiscoverer(providers, handlers.DiscoveryStore{DB: db, Providers: providers}, syncer.File, syncer.ForceSync)
 	srv := httptest.NewServer(NewServer(providers, store, db, syncer, discovery, stacks,
-		auth.NewHolder(&auth.Policy{}), runner, hooks, envs, nil, func() config.Status { return config.Status{} }))
+		auth.NewHolder(&auth.Policy{}), runner, hooks, envs, nil, appSecrets, func() config.Status { return config.Status{} }))
 	defer srv.Close()
 
 	call := func(method, path string, body any) (int, map[string]any) {
@@ -233,6 +224,23 @@ spec:
 	forge.SCM().PushFiles(repo, "main", map[string]string{"catalog-info.yaml": fiche}, "fiche [skip ci]")
 	syncer.ForceSync()
 
+	// Le secret, écrit par l'équipe depuis Symphony (self-service) : l'API ne
+	// renvoie que la référence à mettre dans la fiche, puis les clés
+	code, out := call("PUT", "/api/v1/projects/"+name+"/secrets/db", map[string]any{"key": "password", "value": "s3cr3t-db"})
+	if code != http.StatusOK || out["reference"] != "secret://vault/apps/"+name+"/db#password" {
+		t.Fatalf("écriture du secret : %d %v", code, out)
+	}
+	for _, bad := range []string{"../symphony", "Db", "a/b"} {
+		if code, _ := call("PUT", "/api/v1/projects/"+name+"/secrets/"+url.PathEscape(bad), map[string]any{"key": "k", "value": "v"}); code == http.StatusOK {
+			t.Errorf("secret %q accepté", bad)
+		}
+	}
+	code, out = call("GET", "/api/v1/projects/"+name+"/secrets", nil)
+	if raw, _ := json.Marshal(out); code != http.StatusOK || bytes.Contains(raw, []byte("s3cr3t-db")) ||
+		!bytes.Contains(raw, []byte(`{"keys":["password"],"name":"db"}`)) {
+		t.Errorf("liste des secrets : %d %s", code, raw)
+	}
+
 	// 3. Image publiée par la pipeline
 	code, img := call("GET", "/api/v1/projects/"+name+"/image", nil)
 	tags, _ := img["tags"].([]any)
@@ -242,7 +250,7 @@ spec:
 	image, tag := img["image"].(string), tags[0].(string)
 
 	// 4. Production protégée : pas de déploiement direct
-	code, out := call("POST", "/api/v1/deployments", map[string]any{"project_name": name, "environment": "production", "image": image, "tag": tag})
+	code, out = call("POST", "/api/v1/deployments", map[string]any{"project_name": name, "environment": "production", "image": image, "tag": tag})
 	if code != http.StatusForbidden || !strings.Contains(out["error"].(string), "protégé") {
 		t.Errorf("déploiement direct en production : %d %v", code, out)
 	}
@@ -358,6 +366,9 @@ spec:
 	}
 	if tags, _ := registry.ListTags(repo); len(tags) != 0 {
 		t.Errorf("images restantes : %v", tags)
+	}
+	if left, _ := vault.ListSecrets("apps/" + name); len(left) != 0 {
+		t.Errorf("secrets restants : %v", left)
 	}
 	if _, err := db.GetProjectByName(name); err == nil {
 		t.Error("projet toujours en base")

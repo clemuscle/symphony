@@ -38,6 +38,8 @@ tags:
     description: Stacks, fiches catalogue et actions Day-2
   - name: Déploiements
     description: Déploiements par environnement, promotion, arrêt, relance, journaux
+  - name: Secrets
+    description: Secrets des applis en self-service (valeurs jamais renvoyées)
   - name: Pipelines
     description: Pipelines CI des projets
   - name: Tâches
@@ -280,6 +282,63 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Error" }
         "202": { $ref: "#/components/responses/Task" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/projects/{name}/secrets:
+    get:
+      tags: [Projets, Secrets]
+      summary: Secrets du projet, avec leurs clés (jamais les valeurs)
+      operationId: getProjectsNameSecrets
+      description: Réservé à l'équipe du projet et aux admins. provider vide si la section app_secrets est absente.
+      x-symphony-role: developer
+      parameters: [{ $ref: "#/components/parameters/name" }]
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ProjectSecrets" } } } }
+  /api/v1/projects/{name}/secrets/{secret}:
+    put:
+      tags: [Projets, Secrets]
+      summary: Ajouter ou remplacer une clé d'un secret du projet
+      operationId: putProjectsNameSecretsSecret
+      description: Écrit dans le coffre de app_secrets, sous apps/<projet>/<secret>. Renvoie la référence à citer dans la fiche.
+      x-symphony-role: developer
+      parameters:
+        - { $ref: "#/components/parameters/name" }
+        - { name: secret, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, value]
+              properties:
+                key: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_.-]{0,62}$" }
+                value: { type: string, maxLength: 65536, writeOnly: true }
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "200": { description: Écrit, content: { application/json: { schema: { type: object, properties: { reference: { type: string, examples: ["secret://vault/apps/payment-api/db#password"] } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Projets, Secrets]
+      summary: Retirer une clé (key) ou tout un secret du projet
+      operationId: deleteProjectsNameSecretsSecret
+      x-symphony-role: developer
+      parameters:
+        - { $ref: "#/components/parameters/name" }
+        - { name: secret, in: path, required: true, schema: { type: string } }
+        - { name: key, in: query, schema: { type: string }, description: "Absent : le secret entier, toutes versions" }
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "204": { description: Supprimé }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -851,6 +910,19 @@ components:
         task_id: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ProjectSecrets:
+      type: object
+      properties:
+        provider: { type: string, description: Vide sans section app_secrets }
+        prefix: { type: string, examples: [apps/payment-api] }
+        secrets:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              keys: { type: array, items: { type: string } }
+              updated_at: { type: string, format: date-time }
     Approval:
       type: object
       properties:

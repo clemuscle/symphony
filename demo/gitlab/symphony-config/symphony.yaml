@@ -162,6 +162,11 @@ stacks:
   path: stacks
   official: ["*"]
 
+# Secrets des applis en self-service : l'équipe d'un projet les écrit depuis
+# Symphony, dans Vault, sous apps/<projet>/ ; la fiche les cite par référence
+app_secrets:
+  provider: vault
+
 # slack:début — retiré par up.sh sans SLACK_WEBHOOK_URL. Les équipes sont
 # prévenues dans Slack (approbations, déploiements) ; sans lui, la cloche de
 # Symphony suffit aux leads.

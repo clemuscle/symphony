@@ -372,6 +372,17 @@ avec ses jetons) ni les secrets d'un autre projet. Le runtime décide du transpo
   `<déploiement>-env`, que le Deployment lit (`secretKeyRef`). Sans `secret_store`, un
   déploiement avec des secrets est refusé plutôt que d'écrire une valeur dans Git.
 
+**Secrets en self-service** (section `app_secrets`) : l'équipe d'un projet (developer,
+lead ou admin, `authorizeProject`) écrit ses secrets depuis Symphony
+(`PUT /api/v1/projects/{nom}/secrets/{secret}`, une clé à la fois) dans le provider de
+secrets désigné, sous `apps/<projet>/<secret>` ; la réponse donne la référence à citer
+dans la fiche. Les valeurs ne repartent jamais : la liste ne donne que les noms, les clés
+et la date d'écriture ; l'audit nomme le secret et la clé. Le provider doit savoir écrire
+(`ListSecrets`, `PutSecret`, `DeleteSecret` : `vault`, Vault ou OpenBao, KV v1 ou v2 ;
+`env` répond `ErrUnsupported`) ; Symphony a besoin d'écrire sous `apps/*`, ses propres
+jetons (`symphony/*`) restent en lecture. Supprimer un projet supprime ses secrets
+(étape « Secrets »), sauf pour un projet découvert, qui les garde comme son repo.
+
 ### Déployer sur Kubernetes (runtime `argocd`, GitOps)
 
 Le runtime d'un projet vient de sa stack (`spec.providers.runtime`) ; le formulaire
@@ -558,6 +569,7 @@ implémentations n'en savent rien.
 | Rechargement de la config par polling (15 s) | simple, sans webhook entrant à exposer pour les repos de la plateforme | webhooks Git |
 | Approbation = attente d'une tâche, au lieu d'un objet à part | même mécanique que l'attente d'une pipeline (reprise au redémarrage, flux SSE, audit) ; la demande garde exactement ce qui sera déployé ; le projet reste occupé, rien ne peut le supprimer ou le redéployer entre-temps | une table de demandes à valider puis convertir en tâche |
 | Lead par groupe de rôle + équipe | même modèle que developer et admin, rien de plus à configurer dans l'annuaire ; marche avec tout fournisseur OIDC | sous-groupe par équipe (`/payments/leads` : dépend de la hiérarchie de l'annuaire), liste de leads dans la configuration (doublonne l'annuaire) |
+| Secrets des applis écrits par Symphony, avec le même AppRole étendu à `apps/*` | l'équipe n'a besoin ni d'accès au coffre ni de savoir s'en servir ; le chemin `apps/<projet>/` est imposé, donc un projet ne lit et n'écrit que les siens ; une identité de moins à gérer | accès direct des équipes au coffre (une politique par équipe à tenir), identifiants d'écriture séparés (plus sûr, une configuration de plus) |
 | Notifications par webhooks entrants, un provider par canal | aucune app à installer ni jeton d'API à gérer ; le canal de chaque équipe se choisit dans la configuration, dans Git ; l'URL reste un secret (`secret://`) | API Slack/Teams (app OAuth, jeton bot), canal déclaré dans la fiche du projet (écrite par quiconque a le repo) |
 | Tâches en base, étapes rejouables | une opération longue survit à un redémarrage ; pas de file externe à opérer | Redis, NATS, Temporal (une brique de plus pour un seul binaire) |
 | Webhooks de pipeline + sondage de secours | l'avancement arrive en direct, sans dépendre d'un webhook qui peut se perdre ou ne pas exister (GitHub en local) | sondage seul (lent), webhooks seuls (fragile) |

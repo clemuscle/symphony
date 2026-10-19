@@ -111,33 +111,167 @@ func keys(m map[string]any) []string {
 	return ks
 }
 
-// read renvoie les données du secret ; un jeton AppRole expiré ou révoqué
-// est renouvelé une fois
-func (p *Provider) read(path string) (map[string]any, error) {
-	apiPath := "/v1/" + p.cfg.Mount + "/" + path
-	if p.cfg.KVVersion == 2 {
-		apiPath = "/v1/" + p.cfg.Mount + "/data/" + path
-	}
+// call fait un appel authentifié à Vault ; un jeton AppRole expiré ou
+// révoqué (403) est renouvelé une fois
+func (p *Provider) call(method, apiPath string, body any) ([]byte, int, error) {
 	for attempt := 0; ; attempt++ {
 		token, err := p.currentToken(attempt > 0)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		body, status, err := p.do("GET", apiPath, token, nil)
+		data, status, err := p.do(method, apiPath, token, body)
+		if err == nil && status == http.StatusForbidden && attempt == 0 && p.cfg.Token == "" {
+			continue // jeton AppRole périmé : nouvelle connexion
+		}
+		return data, status, err
+	}
+}
+
+// dataPath : chemin de l'API pour les données du secret path (KV v2 : data/)
+func (p *Provider) dataPath(path string) string {
+	if p.cfg.KVVersion == 2 {
+		return "/v1/" + p.cfg.Mount + "/data/" + path
+	}
+	return "/v1/" + p.cfg.Mount + "/" + path
+}
+
+// metadataPath : chemin des métadonnées (KV v2 : liste, suppression de
+// toutes les versions) ; en KV v1, le secret lui-même
+func (p *Provider) metadataPath(path string) string {
+	if p.cfg.KVVersion == 2 {
+		return "/v1/" + p.cfg.Mount + "/metadata/" + path
+	}
+	return "/v1/" + p.cfg.Mount + "/" + path
+}
+
+// read renvoie les données du secret
+func (p *Provider) read(path string) (map[string]any, error) {
+	body, status, err := p.call("GET", p.dataPath(path), nil)
+	switch {
+	case err != nil:
+		return nil, err
+	case status == http.StatusOK:
+		return decodeSecret(body, p.cfg.KVVersion)
+	case status == http.StatusNotFound:
+		return nil, fmt.Errorf("secret %s: %w", path, provider.ErrNotFound)
+	}
+	return nil, fmt.Errorf("vault: lecture de %s : status %d — %s", path, status, vaultErrors(body))
+}
+
+// write remplace les données du secret path
+func (p *Provider) write(path string, data map[string]any) error {
+	var payload any = data
+	if p.cfg.KVVersion == 2 {
+		payload = map[string]any{"data": data}
+	}
+	body, status, err := p.call("POST", p.dataPath(path), payload)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return fmt.Errorf("vault: écriture de %s : status %d — %s", path, status, vaultErrors(body))
+	}
+	return nil
+}
+
+// ListSecrets : les secrets directement sous prefix et leurs clés (les
+// sous-dossiers sont ignorés) ; en KV v2, leur date de dernière écriture
+func (p *Provider) ListSecrets(prefix string) ([]provider.SecretInfo, error) {
+	prefix = strings.Trim(prefix, "/")
+	body, status, err := p.call("LIST", p.metadataPath(prefix)+"/", nil)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return []provider.SecretInfo{}, nil
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("vault: liste de %s : status %d — %s", prefix, status, vaultErrors(body))
+	}
+	var resp struct {
+		Data struct {
+			Keys []string `json:"keys"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("vault: réponse illisible: %w", err)
+	}
+	list := []provider.SecretInfo{}
+	for _, name := range resp.Data.Keys {
+		if strings.HasSuffix(name, "/") {
+			continue
+		}
+		path := prefix + "/" + name
+		data, err := p.read(path)
+		if errors.Is(err, provider.ErrNotFound) {
+			continue // dernière version supprimée
+		}
 		if err != nil {
 			return nil, err
 		}
-		switch {
-		case status == http.StatusOK:
-			return decodeSecret(body, p.cfg.KVVersion)
-		case status == http.StatusNotFound:
-			return nil, fmt.Errorf("secret %s: %w", path, provider.ErrNotFound)
-		case status == http.StatusForbidden && attempt == 0 && p.cfg.Token == "":
-			continue // jeton AppRole périmé : nouvelle connexion
-		default:
-			return nil, fmt.Errorf("vault: lecture de %s : status %d — %s", path, status, vaultErrors(body))
+		info := provider.SecretInfo{Name: name, Keys: keys(data)}
+		if p.cfg.KVVersion == 2 {
+			info.UpdatedAt = p.updatedAt(path)
+		}
+		list = append(list, info)
+	}
+	return list, nil
+}
+
+// updatedAt : date de la dernière version (KV v2), nil si illisible
+func (p *Provider) updatedAt(path string) *time.Time {
+	body, status, err := p.call("GET", p.metadataPath(path), nil)
+	if err != nil || status != http.StatusOK {
+		return nil
+	}
+	var resp struct {
+		Data struct {
+			UpdatedTime time.Time `json:"updated_time"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &resp) != nil || resp.Data.UpdatedTime.IsZero() {
+		return nil
+	}
+	return &resp.Data.UpdatedTime
+}
+
+// PutSecret ajoute ou remplace key, en gardant les autres clés du secret
+func (p *Provider) PutSecret(path, key, value string) error {
+	data, err := p.read(path)
+	if errors.Is(err, provider.ErrNotFound) {
+		data, err = map[string]any{}, nil
+	}
+	if err != nil {
+		return err
+	}
+	data[key] = value
+	return p.write(path, data)
+}
+
+// DeleteSecret retire key ; key vide ou dernière clé : le secret entier
+// (en KV v2, ses métadonnées et toutes ses versions)
+func (p *Provider) DeleteSecret(path, key string) error {
+	if key != "" {
+		data, err := p.read(path)
+		if err != nil {
+			return err
+		}
+		if _, ok := data[key]; !ok {
+			return fmt.Errorf("clé %s du secret %s: %w", key, path, provider.ErrNotFound)
+		}
+		delete(data, key)
+		if len(data) > 0 {
+			return p.write(path, data)
 		}
 	}
+	body, status, err := p.call("DELETE", p.metadataPath(path), nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusNoContent && status != http.StatusOK && status != http.StatusNotFound {
+		return fmt.Errorf("vault: suppression de %s : status %d — %s", path, status, vaultErrors(body))
+	}
+	return nil
 }
 
 func decodeSecret(body []byte, version int) (map[string]any, error) {

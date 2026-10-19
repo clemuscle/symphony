@@ -1,7 +1,7 @@
 import axios, { AxiosError } from 'axios'
 import type {
   AdminStatus, Approval, AuditEntry, CreateProjectRequest, Deployment, DeployRequest, Environment, IdentityGroups, Stack,
-  Me, Pipeline, Project, ProjectImage, ProviderCheck, Release, Task,
+  Me, Pipeline, Project, ProjectImage, ProjectSecrets, ProviderCheck, Release, Task,
 } from './types'
 import { visitAdapter } from './visit/adapter'
 
@@ -63,6 +63,13 @@ export const api = {
   listProjects: () => http.get<Project[]>('/api/v1/projects'),
   deleteProject: (name: string) => http.delete<Task>(`/api/v1/projects/${name}`),
   getProjectImage: (name: string) => http.get<ProjectImage>(`/api/v1/projects/${name}/image`),
+
+  // Secrets du projet (self-service) : la valeur part, ne revient jamais
+  listSecrets: (project: string) => http.get<ProjectSecrets>(`/api/v1/projects/${project}/secrets`),
+  putSecret: (project: string, secret: string, key: string, value: string) =>
+    http.put<{ reference: string }>(`/api/v1/projects/${project}/secrets/${encodeURIComponent(secret)}`, { key, value }),
+  deleteSecret: (project: string, secret: string, key?: string) =>
+    http.delete(`/api/v1/projects/${project}/secrets/${encodeURIComponent(secret)}`, { params: key ? { key } : {} }),
 
   // Pipelines
   // Relance la pipeline d'un projet (son repo, son CI, sans variables)

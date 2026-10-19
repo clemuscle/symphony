@@ -156,6 +156,10 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
   limités à `apps/<projet>/` (`checkAppSecret`), jamais `secret://env/…`. Un runtime qui
   écrit dans Git (`SecretRefs()` vrai) ne reçoit que des références ; les autres reçoivent
   des valeurs résolues au déploiement, jamais enregistrées.
+- Secrets en self-service (`handlers/secrets.go`, section `app_secrets`) : toujours sous
+  `apps/<projet>/` (nom et clé validés, pas de `/`), `authorizeProject`, audit sans
+  valeur ; aucune réponse ne renvoie une valeur. Le provider de `app_secrets` est résolu
+  à chaque appel (`AppSecrets`, remplacé au rechargement).
 
 **Tâches et API**
 - Une étape de tâche peut être rejouée après un redémarrage : tester `x.Get` avant d'agir,

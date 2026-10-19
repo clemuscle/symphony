@@ -207,6 +207,18 @@ func (s secrets) Get(path, key string) (string, error) {
 	return call("secrets", s.ID(), "Get", func() (string, error) { return s.SecretsProvider.Get(path, key) })
 }
 
+func (s secrets) ListSecrets(prefix string) ([]provider.SecretInfo, error) {
+	return call("secrets", s.ID(), "ListSecrets", func() ([]provider.SecretInfo, error) { return s.SecretsProvider.ListSecrets(prefix) })
+}
+
+func (s secrets) PutSecret(path, key, value string) error {
+	return call0("secrets", s.ID(), "PutSecret", func() error { return s.SecretsProvider.PutSecret(path, key, value) })
+}
+
+func (s secrets) DeleteSecret(path, key string) error {
+	return call0("secrets", s.ID(), "DeleteSecret", func() error { return s.SecretsProvider.DeleteSecret(path, key) })
+}
+
 // ─── IDENTITY ─────────────────────────────────────────────────────────────────
 
 type identity struct{ provider.IdentityProvider }

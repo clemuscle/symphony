@@ -3,7 +3,20 @@
 Les versions suivent [ROADMAP.md](ROADMAP.md). Chaque version publiée a son tag `vX.Y` et son
 image `ghcr.io/clemuscle/symphony:X.Y`.
 
-## v0.15 — L'équipe et la gouvernance
+## v0.16 — Exploiter ses services (en cours)
+
+### Ajouté
+- **Secrets en self-service** (section `app_secrets`) : l'équipe d'un projet écrit,
+  remplace et supprime ses secrets depuis le panneau du projet, dans Vault ou OpenBao
+  (KV v1 ou v2), sous `apps/<projet>/` ; la référence à citer dans la fiche est donnée,
+  les valeurs ne sont jamais réaffichées ni journalisées. Le panneau montre quelles
+  variables de la fiche citent chaque clé, et signale celles qui citent une clé absente.
+  Routes `GET /api/v1/projects/{nom}/secrets`, `PUT` et `DELETE
+  …/secrets/{secret}` ; audit `secret_put`, `secret_delete` (sans valeur).
+- Supprimer un projet supprime ses secrets (pas ceux d'un projet découvert).
+- Méthodes `ListSecrets`, `PutSecret`, `DeleteSecret` des providers de secrets.
+- Démo : `app_secrets` sur Vault, politique de Symphony en écriture sur `secret/apps/*`.
+
 
 ### Ajouté
 - **Rôle `lead`** (viewer < developer < lead < admin), donné par un groupe de rôle

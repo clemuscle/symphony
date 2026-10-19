@@ -233,6 +233,15 @@ export interface Release {
   updated_at: string
 }
 
+// Secrets d'un projet (self-service) : noms et clés, jamais les valeurs
+export interface SecretInfo { name: string; keys: string[]; updated_at?: string }
+
+export interface ProjectSecrets {
+  provider: string // vide : pas de section app_secrets
+  prefix: string // apps/<projet>
+  secrets: SecretInfo[]
+}
+
 export interface Group { name: string; path: string }
 
 export interface IdentityGroups {

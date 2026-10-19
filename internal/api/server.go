@@ -42,6 +42,7 @@ func NewServer(
 	hooks *webhook.Holder,
 	envs *environments.Holder,
 	notifier *notify.Dispatcher,
+	appSecrets *handlers.AppSecrets,
 	configStatus func() config.Status,
 ) http.Handler {
 	s := &Server{
@@ -97,6 +98,11 @@ func NewServer(
 		r.With(viewer).Get("/projects/{name}/image", handlers.GetProjectImage(providers, db))
 		r.With(developer).Post("/projects/{name}/promote", handlers.Promote(providers, db, stacks, envs, runner))
 		r.With(developer).Post("/projects/{name}/rollback", handlers.Rollback(providers, db, stacks, envs, runner))
+		// Secrets des applis : l'équipe du projet (vérifiée par le handler) ;
+		// leurs noms et clés seulement, jamais les valeurs
+		r.With(developer).Get("/projects/{name}/secrets", handlers.ListProjectSecrets(providers, db, appSecrets))
+		r.With(developer).Put("/projects/{name}/secrets/{secret}", handlers.PutProjectSecret(providers, db, appSecrets))
+		r.With(developer).Delete("/projects/{name}/secrets/{secret}", handlers.DeleteProjectSecret(providers, db, appSecrets))
 
 		// Environnements (staging, production…), dans l'ordre de promotion
 		r.With(viewer).Get("/environments", handlers.ListEnvironments(envs))

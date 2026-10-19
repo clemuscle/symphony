@@ -188,6 +188,11 @@ func validateConfig(r *report, file string) *provider.Registry {
 			r.ok("découverte : %s (ci %s, registry %s), tous les %s", src.Key(), src.CI, orDefault(src.Registry, "aucun"), gitops.FormatInterval(discovery.Interval))
 		}
 	}
+	if id, err := buildAppSecrets(resolved, providers); err != nil {
+		r.fail("secrets des applis", err)
+	} else if id != "" {
+		r.ok("secrets des applis : écrits dans %s, sous apps/<projet>/", id)
+	}
 	if n, err := buildNotifications(resolved, providers); err != nil {
 		r.fail("notifications", err)
 	} else if n != nil {
@@ -345,6 +350,11 @@ func (p placeholderSecrets) ID() string                      { return p.id }
 func (p placeholderSecrets) Type() string                    { return p.typ }
 func (p placeholderSecrets) Get(_, _ string) (string, error) { return placeholderSecret, nil }
 func (p placeholderSecrets) Check() (string, error)          { return "hors ligne", nil }
+func (p placeholderSecrets) ListSecrets(string) ([]provider.SecretInfo, error) {
+	return nil, provider.ErrUnsupported
+}
+func (p placeholderSecrets) PutSecret(_, _, _ string) error { return provider.ErrUnsupported }
+func (p placeholderSecrets) DeleteSecret(_, _ string) error { return provider.ErrUnsupported }
 
 // registerPlaceholderSecrets : registerSecrets hors ligne. Chaque provider de
 // secrets est construit (sa définition est vérifiée), puis remplacé par un
