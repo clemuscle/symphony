@@ -196,7 +196,7 @@ func (d TaskDeps) registerProject(_ context.Context, x *tasks.Exec) error {
 	// dès que le projet est en base
 	go d.Syncer.ForceSync()
 
-	if s := d.Webhooks.Get(); s.Enabled() {
+	if s := d.Live.Get().Webhooks; s.Enabled() {
 		x.Progress("webhook de pipeline")
 		scm, err := d.Providers.SCM(p.SCMProvider)
 		if err == nil {

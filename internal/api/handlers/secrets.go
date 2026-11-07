@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 	"regexp"
-	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/clemuscle/symphony/internal/database"
@@ -22,26 +22,6 @@ import (
 // section app_secrets, sous apps/<projet>/<nom> ; la fiche les référence
 // (secret://<provider>/apps/<projet>/<nom>#<clé>). Les valeurs ne repartent
 // jamais : ni dans les réponses, ni dans les logs, ni dans l'audit.
-
-// AppSecrets porte le provider de app_secrets, remplacé au rechargement de
-// la configuration ; vide : pas de self-service
-type AppSecrets struct{ id atomic.Pointer[string] }
-
-func NewAppSecrets(id string) *AppSecrets {
-	a := &AppSecrets{}
-	a.Set(id)
-	return a
-}
-
-func (a *AppSecrets) Set(id string) { a.id.Store(&id) }
-
-// Provider : l'id du provider, vide sans self-service (a nil compris)
-func (a *AppSecrets) Provider() string {
-	if a == nil {
-		return ""
-	}
-	return *a.id.Load()
-}
 
 var (
 	// secretNameRe : un élément de chemin, sans / ni ..
@@ -64,12 +44,12 @@ type ProjectSecrets struct {
 	Secrets  []provider.SecretInfo `json:"secrets"`
 }
 
-// secretsFor : le provider des secrets des applis, et le projet si
-// l'utilisateur peut agir dessus (réponse d'erreur écrite sinon)
-func secretsFor(w http.ResponseWriter, r *http.Request, db *database.DB, providers *provider.Registry,
-	apps *AppSecrets) (provider.SecretsProvider, *database.Project, bool) {
+// projectSecrets : le projet, si l'utilisateur peut agir dessus, et le
+// provider des secrets des applis (nil si le self-service est désactivé) ;
+// la réponse d'erreur est écrite sinon
+func projectSecrets(w http.ResponseWriter, r *http.Request, d *app.Deps) (*database.Project, provider.SecretsProvider, bool) {
 	name := chi.URLParam(r, "name")
-	proj, ok := authorizeProject(w, r, db, name)
+	proj, ok := authorizeProject(w, r, d.DB, name)
 	if !ok {
 		return nil, nil, false
 	}
@@ -77,31 +57,38 @@ func secretsFor(w http.ResponseWriter, r *http.Request, db *database.DB, provide
 		respondError(w, http.StatusNotFound, "projet introuvable : "+name)
 		return nil, nil, false
 	}
-	id := apps.Provider()
+	id := d.Live.Get().AppSecrets
 	if id == "" {
-		respondError(w, http.StatusConflict, "secrets en self-service désactivés : pas de section app_secrets dans la configuration")
-		return nil, nil, false
+		return proj, nil, true
 	}
-	sp, err := providers.Secrets(id)
+	sp, err := d.Providers.Secrets(id)
 	if err != nil {
 		respondError(w, http.StatusConflict, "app_secrets : "+err.Error())
 		return nil, nil, false
 	}
-	return sp, proj, true
+	return proj, sp, true
+}
+
+// writableSecrets : projectSecrets, en refusant (409) un self-service désactivé
+func writableSecrets(w http.ResponseWriter, r *http.Request, d *app.Deps) (*database.Project, provider.SecretsProvider, bool) {
+	proj, sp, ok := projectSecrets(w, r, d)
+	if ok && sp == nil {
+		respondError(w, http.StatusConflict, "secrets en self-service désactivés : pas de section app_secrets dans la configuration")
+		return nil, nil, false
+	}
+	return proj, sp, ok
 }
 
 // ListProjectSecrets : les secrets du projet, leurs clés, jamais les valeurs
-func ListProjectSecrets(providers *provider.Registry, db *database.DB, apps *AppSecrets) http.HandlerFunc {
+func ListProjectSecrets(d *app.Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if apps.Provider() == "" {
-			// Désactivé : l'interface le dit, sans erreur
-			if _, ok := authorizeProject(w, r, db, chi.URLParam(r, "name")); ok {
-				respond(w, http.StatusOK, ProjectSecrets{Secrets: []provider.SecretInfo{}})
-			}
+		proj, sp, ok := projectSecrets(w, r, d)
+		if !ok {
 			return
 		}
-		sp, proj, ok := secretsFor(w, r, db, providers, apps)
-		if !ok {
+		if sp == nil {
+			// Désactivé : l'interface le dit, sans erreur
+			respond(w, http.StatusOK, ProjectSecrets{Secrets: []provider.SecretInfo{}})
 			return
 		}
 		list, err := sp.ListSecrets(appSecretsPrefix(proj.Name))
@@ -114,7 +101,8 @@ func ListProjectSecrets(providers *provider.Registry, db *database.DB, apps *App
 }
 
 // PutProjectSecret ajoute ou remplace une clé d'un secret du projet
-func PutProjectSecret(providers *provider.Registry, db *database.DB, apps *AppSecrets) http.HandlerFunc {
+func PutProjectSecret(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		secret := chi.URLParam(r, "secret")
 		if !secretNameRe.MatchString(secret) {
@@ -141,7 +129,7 @@ func PutProjectSecret(providers *provider.Registry, db *database.DB, apps *AppSe
 			respondError(w, http.StatusBadRequest, "valeur invalide (texte, 64 Kio max.)")
 			return
 		}
-		sp, proj, ok := secretsFor(w, r, db, providers, apps)
+		proj, sp, ok := writableSecrets(w, r, d)
 		if !ok {
 			return
 		}
@@ -158,7 +146,8 @@ func PutProjectSecret(providers *provider.Registry, db *database.DB, apps *AppSe
 }
 
 // DeleteProjectSecret retire une clé (?key=) ou tout un secret du projet
-func DeleteProjectSecret(providers *provider.Registry, db *database.DB, apps *AppSecrets) http.HandlerFunc {
+func DeleteProjectSecret(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		secret := chi.URLParam(r, "secret")
 		key := r.URL.Query().Get("key")
@@ -166,7 +155,7 @@ func DeleteProjectSecret(providers *provider.Registry, db *database.DB, apps *Ap
 			respondError(w, http.StatusBadRequest, "nom de secret ou clé invalide")
 			return
 		}
-		sp, proj, ok := secretsFor(w, r, db, providers, apps)
+		proj, sp, ok := writableSecrets(w, r, d)
 		if !ok {
 			return
 		}
@@ -192,7 +181,7 @@ func (d TaskDeps) deleteSecrets(_ context.Context, x *tasks.Exec) error {
 	if err := x.Params(&p); err != nil {
 		return err
 	}
-	id := d.Secrets.Provider()
+	id := d.Live.Get().AppSecrets
 	if p.KeepRepo || id == "" {
 		return nil
 	}

@@ -71,6 +71,22 @@ type AuthConfig struct {
 	Roles map[string][]string `yaml:"roles"`
 }
 
+// Section : les définitions d'une section de providers
+type Section struct {
+	Kind string // provider.Kind*
+	Defs *[]ProviderDef
+}
+
+// Sections : les sections de p, dans l'ordre de construction (celui de
+// provider.Kinds : secrets d'abord, SCM avant les runtimes)
+func (p *ProvidersConfig) Sections() []Section {
+	return []Section{
+		{"secrets", &p.Secrets}, {"scm", &p.SCM}, {"ci", &p.CI}, {"registry", &p.Registry},
+		{"runtime", &p.Runtime}, {"identity", &p.Identity}, {"notifications", &p.Notifications},
+		{"observability", &p.Observability},
+	}
+}
+
 type ProvidersConfig struct {
 	SCM      []ProviderDef `yaml:"scm"`
 	CI       []ProviderDef `yaml:"ci"`

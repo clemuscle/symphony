@@ -55,7 +55,7 @@ func runValidate(args []string, out io.Writer) int {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	r := &report{out: out}
-	var providers *provider.Registry
+	var providers provider.Directory
 	if *configPath != "" {
 		providers = validateConfig(r, *configPath)
 	}
@@ -100,11 +100,10 @@ func (r *report) fail(what string, err error) {
 	}
 }
 
-// validateConfig vérifie la configuration comme au chargement : décodage
-// strict, schéma de chaque provider, références de secrets, construction des
-// providers, environnements, authentification et webhooks. Renvoie les
-// providers construits (pour vérifier les stacks), nil en cas d'erreur.
-func validateConfig(r *report, file string) *provider.Registry {
+// validateConfig vérifie la configuration comme au chargement (declare,
+// settle, build), secrets non lus. Renvoie l'annuaire de ses providers (pour
+// vérifier les stacks), nil en cas d'erreur.
+func validateConfig(r *report, file string) provider.Directory {
 	r.section("Configuration " + file)
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -136,74 +135,75 @@ func validateConfig(r *report, file string) *provider.Registry {
 		return nil
 	}
 
-	stacks, warnings, err := stacksSource(cfg)
-	if err != nil {
-		r.fail("stacks", err)
-	}
-	providers, resolved, err := assembleProviders(cfg, registerPlaceholderSecrets)
+	dir, err := declare(cfg)
 	if err != nil {
 		r.fail("providers", err)
 		return nil
 	}
-	for _, e := range providers.Entries() {
-		if e.Kind == "secrets" && e.ID == envSecretsID && len(cfg.Providers.Secrets) == 0 {
-			continue
-		}
-		def := ""
-		if e.Default {
-			def = " (par défaut)"
-		}
-		r.ok("%s %s%s", e.Kind, e.ID, def)
+	settings, warnings, settleErr := settle(cfg, dir)
+	reg, _, unverifiable, err := build(cfg, true)
+	if err != nil {
+		r.fail("providers", err)
 	}
-	if len(resolved.Environments) > 0 {
-		names := make([]string, len(resolved.Environments))
-		for i, env := range resolved.Environments {
-			names[i] = env.Name
+	for _, sec := range cfg.Providers.Sections() {
+		for _, def := range *sec.Defs {
+			info, _ := dir.Lookup(sec.Kind, def.ID)
+			if slices.Contains(unverifiable, fmt.Sprintf("providers.%s %s", sec.Kind, def.ID)) {
+				r.warn("%s %s : non construit hors ligne (dépend de la valeur d'un secret)", sec.Kind, def.ID)
+				continue
+			}
+			suffix := ""
+			if info.Default {
+				suffix = " (par défaut)"
+			}
+			r.ok("%s %s%s", sec.Kind, def.ID, suffix)
+		}
+	}
+	if settleErr != nil {
+		r.fail("configuration", settleErr)
+		return nil
+	}
+	if err != nil {
+		return nil
+	}
+	if names := settings.Environments.Names(); len(names) > 0 {
+		for i, env := range settings.Environments {
 			if env.Protected {
 				names[i] += " (protégé)"
 			}
 		}
 		r.ok("environnements : %s", strings.Join(names, " → "))
 	}
-
-	codec, _, _ := auth.NewCodec("")
-	if _, err := buildPolicy(resolved, providers, codec); err != nil {
-		r.fail("auth", err)
-	} else if cfg.Auth == nil {
+	switch {
+	case cfg.Auth == nil:
 		r.warn("pas de section auth : authentification désactivée, tout le monde est admin")
-	} else {
+	default:
+		// Le provider identity construit (il peut dépendre d'un secret)
+		if _, idErr := reg.Identity(cfg.Auth.Identity); idErr == nil {
+			codec, _, _ := auth.NewCodec("")
+			if _, err := buildPolicy(cfg, reg, codec); err != nil {
+				r.fail("auth", err)
+				break
+			}
+		}
 		r.ok("auth : rôles %s", strings.Join(sortedKeys(cfg.Auth.Roles), ", "))
 	}
-	if _, err := buildWebhooks(resolved); err != nil {
-		r.fail("webhooks", err)
-	} else if cfg.Webhooks == nil {
+	if cfg.Webhooks == nil {
 		r.warn("pas de section webhooks : les pipelines sont suivies par sondage")
 	} else {
 		r.ok("webhooks : %s", cfg.Webhooks.URL)
 	}
-	if discovery, err := buildDiscovery(resolved, providers); err != nil {
-		r.fail("découverte", err)
-	} else {
-		for _, src := range discovery.Sources {
-			r.ok("découverte : %s (ci %s, registry %s), tous les %s", src.Key(), src.CI, orDefault(src.Registry, "aucun"), gitops.FormatInterval(discovery.Interval))
-		}
+	for _, src := range settings.Discovery.Sources {
+		r.ok("découverte : %s (ci %s, registry %s), tous les %s", src.Key(), src.CI, orDefault(src.Registry, "aucun"), gitops.FormatInterval(settings.Discovery.Interval))
 	}
-	if bindings, err := buildObservability(resolved, providers); err != nil {
-		r.fail("observabilité", err)
-	} else {
-		for _, rt := range sortedKeys(bindings) {
-			b := bindings[rt]
-			r.ok("observabilité : runtime %s → métriques %s, journaux %s", rt, orDefault(b.Metrics, "aucun"), orDefault(b.Logs, "aucun"))
-		}
+	for _, rt := range sortedKeys(settings.Observability) {
+		b := settings.Observability[rt]
+		r.ok("observabilité : runtime %s → métriques %s, journaux %s", rt, orDefault(b.Metrics, "aucun"), orDefault(b.Logs, "aucun"))
 	}
-	if id, err := buildAppSecrets(resolved, providers); err != nil {
-		r.fail("secrets des applis", err)
-	} else if id != "" {
+	if id := settings.AppSecrets; id != "" {
 		r.ok("secrets des applis : écrits dans %s, sous apps/<projet>/", id)
 	}
-	if n, err := buildNotifications(resolved, providers); err != nil {
-		r.fail("notifications", err)
-	} else if n != nil {
+	if n := settings.Notifications; n != nil {
 		for _, team := range sortedKeys(n.Teams) {
 			r.ok("notifications : équipe %s → %s", team, strings.Join(n.Teams[team], ", "))
 		}
@@ -214,16 +214,17 @@ func validateConfig(r *report, file string) *provider.Registry {
 	for _, w := range warnings {
 		r.warn("%s", w)
 	}
+	stacks := settings.Stacks
 	if stacks.Repo != "" {
 		r.ok("stacks lues dans %s (branche %s, dossier %s)", stacks.Repo, stacks.Branch, stacks.Path)
 	}
-	validateOfficial(r, stacks.Official, providers)
-	return providers
+	validateOfficial(r, stacks.Official, dir)
+	return dir
 }
 
 // validateOfficial vérifie les stacks officielles exposées contre les
 // providers de la configuration (CI de la plateforme du SCM par défaut…)
-func validateOfficial(r *report, names []string, providers *provider.Registry) {
+func validateOfficial(r *report, names []string, providers provider.Directory) {
 	if len(names) == 0 {
 		return
 	}
@@ -262,14 +263,10 @@ func filesOf(fsys fs.FS) map[string]bool {
 func validateBootstrap(r *report, cfg *config.Config) {
 	src := cfg.ConfigSource
 	var errs []error
-	if src.Repo == "" {
-		errs = append(errs, fmt.Errorf("config_source.repo requis"))
-	}
-	if err := validateProviders(config.ProvidersConfig{Secrets: cfg.Providers.Secrets}); err != nil {
+	if boot, err := bootstrapConfig(cfg); err != nil {
 		errs = append(errs, err)
-	}
-	if err := validateDef("scm", src.SCM); err != nil {
-		errs = append(errs, fmt.Errorf("config_source.scm : %w", err))
+	} else if _, err := declare(boot); err != nil {
+		errs = append(errs, err)
 	}
 	if len(errs) > 0 {
 		for _, err := range errs {
@@ -283,7 +280,7 @@ func validateBootstrap(r *report, cfg *config.Config) {
 
 // validateStacks vérifie chaque stack du dossier dir, comme au chargement ;
 // contre les providers de la configuration s'il y en a
-func validateStacks(r *report, dir string, providers *provider.Registry, withConfig bool) {
+func validateStacks(r *report, dir string, directory provider.Directory, withConfig bool) {
 	r.section("Stacks " + dir)
 	root := os.DirFS(dir)
 	if _, err := fs.Stat(root, "."); err != nil {
@@ -291,14 +288,10 @@ func validateStacks(r *report, dir string, providers *provider.Registry, withCon
 		return
 	}
 	exists := filesOf(root)
-	var directory provider.Directory // nil sans configuration valide : stacks sans vérification des providers
-	if providers != nil {
-		directory = providers
-	}
 	switch {
-	case providers == nil && withConfig:
+	case directory == nil && withConfig:
 		r.warn("configuration invalide : providers des stacks non vérifiés")
-	case providers == nil:
+	case directory == nil:
 		r.warn("sans -config : providers des stacks non vérifiés")
 	}
 
@@ -348,45 +341,6 @@ func paramsSummary(s gitops.Stack) string {
 		names[i] = p.Name
 	}
 	return " (paramètres : " + strings.Join(names, ", ") + ")"
-}
-
-// placeholderSecret : la valeur de toute référence secret:// pour validate
-// (assez longue pour les contrôles de longueur, ex. webhooks.secret, et une
-// URL valide pour ceux qui en attendent une, ex. webhook_url)
-const placeholderSecret = "https://secret-non-lu.invalid/symphony-validate"
-
-// placeholderSecrets : un provider de secrets qui ne lit rien
-type placeholderSecrets struct{ id, typ string }
-
-func (p placeholderSecrets) ID() string                      { return p.id }
-func (p placeholderSecrets) Type() string                    { return p.typ }
-func (p placeholderSecrets) Get(_, _ string) (string, error) { return placeholderSecret, nil }
-func (p placeholderSecrets) Check() (string, error)          { return "hors ligne", nil }
-func (p placeholderSecrets) ListSecrets(string) ([]provider.SecretInfo, error) {
-	return nil, provider.ErrUnsupported
-}
-func (p placeholderSecrets) PutSecret(_, _, _ string) error { return provider.ErrUnsupported }
-func (p placeholderSecrets) DeleteSecret(_, _ string) error { return provider.ErrUnsupported }
-
-// registerPlaceholderSecrets : registerSecrets hors ligne. Chaque provider de
-// secrets est construit (sa définition est vérifiée), puis remplacé par un
-// substitut : les références vers lui sont acceptées sans être lues.
-func registerPlaceholderSecrets(providers *provider.Registry, defs []config.ProviderDef) error {
-	providers.RegisterSecrets(placeholderSecrets{envSecretsID, "env"}, false)
-	for _, def := range defs {
-		if def.ID == "" || def.ID == envSecretsID {
-			return fmt.Errorf("provider de secrets : id vide ou réservé (%q)", def.ID)
-		}
-		resolved, err := resolveDef(def, providers.Secrets)
-		if err != nil {
-			return fmt.Errorf("provider de secrets %s: %w", def.ID, err)
-		}
-		if _, err := newSecrets(resolved); err != nil {
-			return fmt.Errorf("provider de secrets %s: %w", def.ID, err)
-		}
-		providers.RegisterSecrets(placeholderSecrets{def.ID, def.Type}, def.Default)
-	}
-	return nil
 }
 
 var varRe = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)

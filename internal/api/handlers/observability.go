@@ -2,11 +2,11 @@ package handlers
 
 import (
 	"errors"
+	"github.com/clemuscle/symphony/internal/app"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/clemuscle/symphony/internal/catalogue"
@@ -23,39 +23,6 @@ import (
 // Chaque runtime désigne ses providers de métriques (prometheus) et de
 // journaux (loki) ; la page d'un projet montre, par environnement, le
 // trafic, les erreurs, la latence et les SLO de sa fiche, et les journaux.
-
-// ObservabilityBinding : les providers d'un runtime (ids, vides : aucun)
-type ObservabilityBinding struct {
-	Metrics string
-	Logs    string
-}
-
-// Observability porte les liaisons runtime → providers, remplacées au
-// rechargement de la configuration
-type Observability struct {
-	p atomic.Pointer[map[string]ObservabilityBinding]
-}
-
-func NewObservability(b map[string]ObservabilityBinding) *Observability {
-	o := &Observability{}
-	o.Set(b)
-	return o
-}
-
-func (o *Observability) Set(b map[string]ObservabilityBinding) {
-	if b == nil {
-		b = map[string]ObservabilityBinding{}
-	}
-	o.p.Store(&b)
-}
-
-// For : les providers du runtime, vides sans (o nil compris)
-func (o *Observability) For(runtime string) ObservabilityBinding {
-	if o == nil {
-		return ObservabilityBinding{}
-	}
-	return (*o.p.Load())[runtime]
-}
 
 // ServiceHealth : un environnement du projet vu par ses providers
 type ServiceHealth struct {
@@ -138,7 +105,7 @@ func signalQuery(project, env string, svc catalogue.Service, ok bool) provider.S
 
 // healthTargets : (environnement, runtime) du projet ; un seul, vide, sans
 // environnements configurés
-func healthTargets(envs *environments.Holder, stacks *gitops.StackLoader, p *database.Project) [][2]string {
+func healthTargets(envs environments.List, stacks *gitops.StackLoader, p *database.Project) [][2]string {
 	list := projectEnvironments(envs, stacks, p)
 	if len(list) == 0 {
 		return [][2]string{{"", p.RTProvider}}
@@ -153,9 +120,10 @@ func healthTargets(envs *environments.Holder, stacks *gitops.StackLoader, p *dat
 // ProjectHealth : par environnement du projet, trafic, erreurs, latence et
 // SLO lus dans le provider de métriques de son runtime. Un provider en
 // erreur ne fait pas échouer la réponse : l'environnement porte l'erreur.
-func ProjectHealth(providers *provider.Registry, db *database.DB, store *catalogue.Store, stacks *gitops.StackLoader,
-	envs *environments.Holder, obs *Observability) http.HandlerFunc {
+func ProjectHealth(d *app.Deps) http.HandlerFunc {
+	providers, db, store, stacks := d.Providers, d.DB, d.Store, d.Stacks
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		name := chi.URLParam(r, "name")
 		p, err := db.GetProjectByName(name)
 		if err != nil {
@@ -166,7 +134,7 @@ func ProjectHealth(providers *provider.Registry, db *database.DB, store *catalog
 		out := []ServiceHealth{}
 		for _, t := range healthTargets(envs, stacks, p) {
 			env, rt := t[0], t[1]
-			b := obs.For(rt)
+			b := d.Live.Get().Observability[rt]
 			h := ServiceHealth{Environment: env, Runtime: rt, Metrics: b.Metrics, Logs: b.Logs}
 			if b.Metrics != "" {
 				h.Signals, h.Error = signals(providers, b.Metrics, signalQuery(name, env, svc, ok), r)
@@ -203,9 +171,10 @@ const maxLogSince = 7 * 24 * time.Hour
 // erreurs seulement, ?q= pour un texte, ?since= (1h, 24h…), ?limit=.
 // Réservé à l'équipe du projet : un journal peut contenir des données
 // sensibles.
-func ProjectLogs(providers *provider.Registry, db *database.DB, store *catalogue.Store, stacks *gitops.StackLoader,
-	envs *environments.Holder, obs *Observability) http.HandlerFunc {
+func ProjectLogs(d *app.Deps) http.HandlerFunc {
+	providers, db, store, stacks := d.Providers, d.DB, d.Store, d.Stacks
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		name := chi.URLParam(r, "name")
 		proj, ok := authorizeProject(w, r, db, name)
 		if !ok {
@@ -218,14 +187,14 @@ func ProjectLogs(providers *provider.Registry, db *database.DB, store *catalogue
 		q := r.URL.Query()
 		env := q.Get("environment")
 		rt := proj.RTProvider
-		if len(envs.List()) > 0 {
+		if len(envs) > 0 {
 			var found bool
 			if rt, found = environmentRuntime(envs, stacks, proj, env); !found {
 				respondError(w, http.StatusBadRequest, "environment requis : "+envNames(envs))
 				return
 			}
 		}
-		id := obs.For(rt).Logs
+		id := d.Live.Get().Observability[rt].Logs
 		if id == "" {
 			respondError(w, http.StatusConflict, "pas de provider de journaux pour le runtime "+rt+" (clé logs)")
 			return

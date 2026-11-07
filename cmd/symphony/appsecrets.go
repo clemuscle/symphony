@@ -10,19 +10,19 @@ import (
 
 // buildAppSecrets : le provider de la section app_secrets, qui doit exister
 // et savoir écrire (pas env). Sans section : "" (pas de self-service).
-func buildAppSecrets(cfg *config.Config, providers *provider.Registry) (string, error) {
+func buildAppSecrets(cfg *config.Config, dir provider.Directory) (string, error) {
 	if cfg.AppSecrets == nil {
 		return "", nil
 	}
 	id := cfg.AppSecrets.Provider
-	if id == "" {
-		return "", errors.New("app_secrets.provider requis (id d'un provider de secrets inscriptible, ex. vault)")
+	switch {
+	case id == "":
+		return "", errors.New("provider requis (id d'un provider de secrets inscriptible, ex. vault)")
+	case id == envSecretsID:
+		return "", errors.New("provider : env se lit seulement, et une appli ne lit jamais l'environnement de Symphony")
 	}
-	if id == envSecretsID {
-		return "", errors.New("app_secrets.provider : env se lit seulement, et une appli ne lit jamais l'environnement de Symphony")
-	}
-	if _, err := providers.Secrets(id); err != nil {
-		return "", fmt.Errorf("app_secrets.provider %q absent de providers.secrets", id)
+	if _, err := dir.Lookup(provider.KindSecrets, id); err != nil {
+		return "", fmt.Errorf("provider %q absent de providers.secrets", id)
 	}
 	return id, nil
 }

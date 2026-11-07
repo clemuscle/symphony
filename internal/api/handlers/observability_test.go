@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -52,11 +53,10 @@ func TestProjectHealthAndLogs(t *testing.T) {
 	providers.RegisterRuntime(fake.NewRuntime("argocd-k3s", true), false)
 	providers.RegisterObservability(prom)
 	providers.RegisterObservability(loki)
-	obs := NewObservability(map[string]ObservabilityBinding{"argocd-k3s": {Metrics: "prom", Logs: "loki"}})
-	envs := environments.NewHolder([]environments.Environment{
+	envs := environments.List{
 		{Name: "staging", Runtime: "docker-local"},
 		{Name: "production", Runtime: "argocd-k3s", Protected: true},
-	})
+	}
 	stacks := gitops.NewStackLoader(providers, nil, gitops.StackSource{})
 	store := catalogue.NewStore()
 
@@ -70,10 +70,14 @@ func TestProjectHealthAndLogs(t *testing.T) {
 	svc.Metadata.Annotations = map[string]string{gitops.AnnotationPromErrorRatio: "custom({{selector}})"}
 	svc.Spec.SLO = catalogue.SLO{Availability: "99.9%", LatencyP99: "200ms"}
 	store.Replace([]catalogue.Service{svc})
+	d := &app.Deps{Providers: providers, DB: db, Store: store, Stacks: stacks, Live: app.NewLive(&app.Settings{
+		Environments:  envs,
+		Observability: map[string]app.Observability{"argocd-k3s": {Metrics: "prom", Logs: "loki"}},
+	})}
 
 	r := chi.NewRouter()
-	r.Get("/projects/{name}/health", ProjectHealth(providers, db, store, stacks, envs, obs))
-	r.Get("/projects/{name}/logs", ProjectLogs(providers, db, store, stacks, envs, obs))
+	r.Get("/projects/{name}/health", ProjectHealth(d))
+	r.Get("/projects/{name}/logs", ProjectLogs(d))
 	call := func(u *auth.User, path string) (int, string) {
 		req := httptest.NewRequest("GET", path, nil)
 		req = req.WithContext(auth.ContextWithUser(req.Context(), u))

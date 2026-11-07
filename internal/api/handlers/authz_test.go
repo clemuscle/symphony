@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -39,13 +40,14 @@ func TestTeamRights(t *testing.T) {
 	k8s := fake.NewRuntime("argocd-k8s", true)
 	providers.RegisterRuntime(k8s, false)
 	providers.RegisterCI(forge.CI(), true)
-	envs := environments.NewHolder([]environments.Environment{
+	envs := environments.List{
 		{Name: "staging", Runtime: "docker-local"},
 		{Name: "production", Runtime: "docker-local", Protected: true},
-	})
+	}
 	stacks := gitops.NewStackLoader(providers, nil, gitops.StackSource{}) // pas de stack : runtimes de la configuration
 	runner := tasks.NewRunner(db, providers)                              // pas démarré : les tâches restent en file
-	RegisterTasks(runner, TaskDeps{Providers: providers, DB: db, Stacks: stacks, Envs: envs})
+	d := &app.Deps{Providers: providers, DB: db, Stacks: stacks, Runner: runner, Live: app.NewLive(&app.Settings{Environments: envs})}
+	RegisterTasks(d)
 
 	name := fmt.Sprintf("authz-%d", time.Now().UnixNano()%1e9)
 	if err := db.CreateProject(&database.Project{Name: name, RepoPath: "apps/" + name, CIProvider: "gitlab-ci", Team: "team-payments"}); err != nil {
@@ -70,11 +72,11 @@ func TestTeamRights(t *testing.T) {
 	k8s.Deploy(provider.DeployRequest{Name: mobile + "-staging", Project: mobile, Environment: "staging", Image: "img"})
 
 	r := chi.NewRouter()
-	r.Post("/deployments", Deploy(providers, db, stacks, envs, runner))
-	r.Post("/projects/{name}/promote", Promote(providers, db, stacks, envs, runner))
-	r.Delete("/deployments/{id}", StopDeployment(providers, db))
-	r.Get("/deployments/{id}/logs", GetLogs(providers, db))
-	r.Post("/pipelines/trigger", TriggerPipeline(providers, db))
+	r.Post("/deployments", Deploy(d))
+	r.Post("/projects/{name}/promote", Promote(d))
+	r.Delete("/deployments/{id}", StopDeployment(d))
+	r.Get("/deployments/{id}/logs", GetLogs(d))
+	r.Post("/pipelines/trigger", TriggerPipeline(d))
 
 	call := func(u *auth.User, method, path string, body any) (int, string) {
 		var buf bytes.Buffer

@@ -48,19 +48,14 @@ func Revision(raw []byte) string {
 // ProviderTypes : type de chaque provider de la configuration, par
 // <section>/<id> ; le provider de secrets env existe toujours
 func (c *Config) ProviderTypes() map[string]string {
-	types := map[string]string{"secrets/env": "env"}
-	add := func(kind string, defs []ProviderDef) {
-		for _, d := range defs {
-			types[kind+"/"+d.ID] = d.Type
+	types := map[string]string{TypeKey("secrets", "env"): "env"}
+	for _, sec := range c.Providers.Sections() {
+		for _, d := range *sec.Defs {
+			types[TypeKey(sec.Kind, d.ID)] = d.Type
 		}
 	}
-	add("scm", c.Providers.SCM)
-	add("ci", c.Providers.CI)
-	add("registry", c.Providers.Registry)
-	add("runtime", c.Providers.Runtime)
-	add("secrets", c.Providers.Secrets)
-	add("identity", c.Providers.Identity)
-	add("notifications", c.Providers.Notifications)
-	add("observability", c.Providers.Observability)
 	return types
 }
+
+// TypeKey : la clé de ProviderTypes d'un provider
+func TypeKey(kind, id string) string { return kind + "/" + id }

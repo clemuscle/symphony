@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"github.com/clemuscle/symphony/internal/environments"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -50,8 +50,10 @@ var (
 
 // CreateProject valide la demande puis lance la création en tâche (202) :
 // repo, squelette, fiche catalogue, webhook et première pipeline
-func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops.StackLoader, envs *environments.Holder, runner *tasks.Runner) http.HandlerFunc {
+func CreateProject(d *app.Deps) http.HandlerFunc {
+	providers, db, stacks, runner := d.Providers, d.DB, d.Stacks, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		var req CreateProjectRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			respondError(w, http.StatusBadRequest, "body invalide: "+err.Error())
@@ -141,12 +143,12 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 // checkInfraRuntimes : l'infra d'une stack (manifests d'opérateurs) ne
 // s'applique que sur Kubernetes ; un projet qui l'aurait est refusé si l'un de
 // ses environnements tourne sur un autre runtime, avant de créer son repo
-func checkInfraRuntimes(providers *provider.Registry, envs *environments.Holder, stack *gitops.Stack, req CreateProjectRequest) error {
+func checkInfraRuntimes(providers *provider.Registry, envs environments.List, stack *gitops.Stack, req CreateProjectRequest) error {
 	if stack.InfraKept(req.Parameters) == nil {
 		return nil
 	}
 	targets := map[string]string{} // environnement → runtime
-	if list := envs.List(); len(list) > 0 {
+	if list := envs; len(list) > 0 {
 		for _, e := range list {
 			targets[e.Name] = stack.RuntimeFor(e.Name, e.Runtime)
 		}
@@ -286,7 +288,8 @@ func firstNonEmpty(values ...string) string {
 // Un projet découvert est seulement retiré de Symphony (ses déploiements
 // compris) : son repo et ses images restent. Tant que sa source le donne, le
 // retirer ne sert à rien : le scan suivant le reprendrait.
-func DeleteProject(db *database.DB, runner *tasks.Runner, discovery *gitops.Discoverer) http.HandlerFunc {
+func DeleteProject(d *app.Deps) http.HandlerFunc {
+	db, runner, discovery := d.DB, d.Runner, d.Discovery
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
 		proj, err := db.GetProjectByName(name)
@@ -323,8 +326,10 @@ type projectView struct {
 	Environments []environments.Environment `json:"environments"`
 }
 
-func ListProjects(db *database.DB, store *catalogue.Store, stacks *gitops.StackLoader, envs *environments.Holder) http.HandlerFunc {
+func ListProjects(d *app.Deps) http.HandlerFunc {
+	db, store, stacks := d.DB, d.Store, d.Stacks
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		projects, err := db.ListProjects()
 		if err != nil {
 			internalError(w, r, err)
@@ -356,7 +361,8 @@ func ListProjects(db *database.DB, store *catalogue.Store, stacks *gitops.StackL
 
 // GetProjectImage renvoie l'image du projet dans son registry et ses tags,
 // pour préremplir un déploiement
-func GetProjectImage(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func GetProjectImage(d *app.Deps) http.HandlerFunc {
+	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
 		proj, err := db.GetProjectByName(name)
@@ -393,7 +399,8 @@ func GetProjectImage(providers *provider.Registry, db *database.DB) http.Handler
 	}
 }
 
-func ListRepos(providers *provider.Registry) http.HandlerFunc {
+func ListRepos(d *app.Deps) http.HandlerFunc {
+	providers := d.Providers
 	return func(w http.ResponseWriter, r *http.Request) {
 		scmID := r.URL.Query().Get("provider")
 		scm, err := providers.SCM(scmID)

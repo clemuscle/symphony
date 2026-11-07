@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,23 +14,23 @@ import (
 	"github.com/clemuscle/symphony/internal/environments"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/go-chi/chi/v5"
 )
 
 // ListEnvironments : les environnements de la configuration, dans l'ordre de
 // promotion
-func ListEnvironments(envs *environments.Holder) http.HandlerFunc {
+func ListEnvironments(d *app.Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		respond(w, http.StatusOK, envs.List())
+		envs := d.Live.Get().Environments
+		respond(w, http.StatusOK, envs)
 	}
 }
 
 // projectEnvironments : les environnements avec le runtime du projet dans
 // chacun (celui de sa stack si elle en change, sinon celui de la
 // configuration)
-func projectEnvironments(envs *environments.Holder, stacks *gitops.StackLoader, p *database.Project) []environments.Environment {
-	list := envs.List()
+func projectEnvironments(envs environments.List, stacks *gitops.StackLoader, p *database.Project) []environments.Environment {
+	list := envs
 	out := make([]environments.Environment, len(list))
 	gp, gpErr := stacks.GetStack(p.Stack)
 	for i, e := range list {
@@ -42,7 +43,7 @@ func projectEnvironments(envs *environments.Holder, stacks *gitops.StackLoader, 
 }
 
 // environmentRuntime : le runtime du projet dans l'environnement env
-func environmentRuntime(envs *environments.Holder, stacks *gitops.StackLoader, p *database.Project, env string) (string, bool) {
+func environmentRuntime(envs environments.List, stacks *gitops.StackLoader, p *database.Project, env string) (string, bool) {
 	for _, e := range projectEnvironments(envs, stacks, p) {
 		if e.Name == env {
 			return e.Runtime, true
@@ -97,9 +98,10 @@ func checkAppSecret(project string, ref provider.SecretRef) error {
 
 // Promote déploie dans l'environnement to l'image qui tourne, saine, dans
 // l'environnement précédent : seul moyen d'atteindre un environnement protégé
-func Promote(providers *provider.Registry, db *database.DB, stacks *gitops.StackLoader,
-	envs *environments.Holder, runner *tasks.Runner) http.HandlerFunc {
+func Promote(d *app.Deps) http.HandlerFunc {
+	providers, db, stacks, runner := d.Providers, d.DB, d.Stacks, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		name := chi.URLParam(r, "name")
 		var req struct {
 			To string `json:"to"`
@@ -181,7 +183,8 @@ func Promote(providers *provider.Registry, db *database.DB, stacks *gitops.Stack
 // ListReleases : l'historique des déploiements (?project=, ?environment=,
 // ?latest=true pour la dernière version de chaque projet dans chaque
 // environnement : la matrice versions × environnements)
-func ListReleases(db *database.DB) http.HandlerFunc {
+func ListReleases(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		limit, _ := strconv.Atoi(q.Get("limit"))
@@ -212,9 +215,10 @@ func ranOnce(d database.Deployment) bool {
 // release_id, sinon la plus récente dont l'image diffère de celle en place.
 // Un environnement protégé l'accepte (la version y est déjà passée) ;
 // l'approbation, elle, s'applique comme à un déploiement.
-func Rollback(providers *provider.Registry, db *database.DB, stacks *gitops.StackLoader,
-	envs *environments.Holder, runner *tasks.Runner) http.HandlerFunc {
+func Rollback(d *app.Deps) http.HandlerFunc {
+	providers, db, stacks, runner := d.Providers, d.DB, d.Stacks, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		name := chi.URLParam(r, "name")
 		var req struct {
 			Environment string `json:"environment"`
@@ -234,7 +238,7 @@ func Rollback(providers *provider.Registry, db *database.DB, stacks *gitops.Stac
 		}
 		env := environments.Environment{}
 		rtID := proj.RTProvider
-		if len(envs.List()) > 0 {
+		if len(envs) > 0 {
 			e, _, found := envs.Find(req.Environment)
 			if !found {
 				respondError(w, http.StatusBadRequest, "environment requis : "+envNames(envs))

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"io"
 	"net/http"
 	"slices"
@@ -13,13 +14,12 @@ import (
 	"time"
 
 	"github.com/clemuscle/symphony/internal/catalogue"
-	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/go-chi/chi/v5"
 )
 
-func ListServices(store *catalogue.Store) http.HandlerFunc {
+func ListServices(d *app.Deps) http.HandlerFunc {
+	store := d.Store
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		services := store.Search(
@@ -34,7 +34,8 @@ func ListServices(store *catalogue.Store) http.HandlerFunc {
 	}
 }
 
-func GetService(store *catalogue.Store) http.HandlerFunc {
+func GetService(d *app.Deps) http.HandlerFunc {
+	store := d.Store
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
 		svc, ok := store.Get(name)
@@ -48,7 +49,8 @@ func GetService(store *catalogue.Store) http.HandlerFunc {
 
 var webhookClient = &http.Client{Timeout: 10 * time.Second}
 
-func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *database.DB, runner *tasks.Runner) http.HandlerFunc {
+func TriggerAction(d *app.Deps) http.HandlerFunc {
+	store, providers, db, runner := d.Store, d.Providers, d.DB, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
 		svcName := chi.URLParam(r, "name")
 		actionName := chi.URLParam(r, "action")

@@ -4,20 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/database"
-	"github.com/clemuscle/symphony/internal/environments"
-	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/metrics"
-	"github.com/clemuscle/symphony/internal/notify"
-	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/tasks"
-	"github.com/clemuscle/symphony/internal/webhook"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -30,26 +25,18 @@ const (
 	KindActionPipeline = "action_pipeline"
 )
 
-// TaskDeps : ce dont les étapes des tâches ont besoin. Les providers sont
-// résolus à chaque étape : la configuration peut changer pendant une tâche.
-type TaskDeps struct {
-	Providers *provider.Registry
-	DB        *database.DB
-	Stacks    *gitops.StackLoader
-	Syncer    *gitops.Syncer
-	Webhooks  *webhook.Holder
-	Store     *catalogue.Store // fiches : variables des applications
-	Envs      *environments.Holder
-	Notify    *notify.Dispatcher // nil : pas de notifications
-	Secrets   *AppSecrets        // secrets des applis en self-service ; nil : aucun
-}
+// TaskDeps : ce dont les étapes des tâches ont besoin. Les providers et les
+// réglages sont relus à chaque étape : la configuration peut changer pendant
+// une tâche.
+type TaskDeps struct{ *app.Deps }
 
 // startupTimeout : délai pour qu'un service déployé soit prêt (pull de
 // l'image, synchronisation Argo CD, démarrage des pods)
 var startupTimeout = 5 * time.Minute
 
 // RegisterTasks déclare les types de tâches de Symphony
-func RegisterTasks(r *tasks.Runner, d TaskDeps) {
+func RegisterTasks(deps *app.Deps) {
+	r, d := deps.Runner, TaskDeps{deps}
 	r.Register(tasks.Definition{Kind: KindCreateProject, Steps: []tasks.Step{
 		{Label: "Repo et squelette", Run: d.createRepo},
 		{Label: "Projet et webhook", Run: d.registerProject},
@@ -119,7 +106,8 @@ func submit(w http.ResponseWriter, r *http.Request, runner *tasks.Runner, db *da
 // ─── API ─────────────────────────────────────────────────────────────────────
 
 // ListTasks : tâches récentes, ?resource= pour un projet ou un service
-func ListTasks(db *database.DB) http.HandlerFunc {
+func ListTasks(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		if limit <= 0 || limit > 200 {
@@ -134,7 +122,8 @@ func ListTasks(db *database.DB) http.HandlerFunc {
 	}
 }
 
-func GetTask(db *database.DB) http.HandlerFunc {
+func GetTask(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 		if err != nil {
@@ -157,7 +146,8 @@ func GetTask(db *database.DB) http.HandlerFunc {
 // TaskEvents diffuse les changements de tâches en Server-Sent Events
 // (événement « task », la tâche en JSON). Un commentaire toutes les 20 s
 // garde la connexion ouverte à travers les proxys.
-func TaskEvents(hub *tasks.Hub) http.HandlerFunc {
+func TaskEvents(d *app.Deps) http.HandlerFunc {
+	hub := d.Runner.Hub()
 	return func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)
 		if !ok {

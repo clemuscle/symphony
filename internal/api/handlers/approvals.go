@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"io"
 	"log/slog"
 	"net/http"
@@ -36,7 +37,8 @@ type Approval struct {
 
 // ListApprovals : les déploiements en attente d'approbation, les plus
 // récents d'abord (la cloche des leads dans l'interface)
-func ListApprovals(db *database.DB) http.HandlerFunc {
+func ListApprovals(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		u := auth.UserFrom(r.Context())
 		unfinished, err := db.ListTasks(database.TaskFilter{Unfinished: true})
@@ -80,7 +82,8 @@ const maxComment = 500
 // DecideTask approuve (approve) ou refuse un déploiement en attente. Un lead
 // de l'équipe du projet ou un admin décide ; le demandeur peut retirer sa
 // demande (refus).
-func DecideTask(db *database.DB, runner *tasks.Runner, notifier *notify.Dispatcher, approve bool) http.HandlerFunc {
+func DecideTask(d *app.Deps, approve bool) http.HandlerFunc {
+	db, runner, notifier := d.DB, d.Runner, d.Notify
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 		if err != nil {

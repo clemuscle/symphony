@@ -28,6 +28,10 @@ var withDefault = map[string]bool{
 	KindSecrets: true, KindSCM: true, KindCI: true, KindRegistry: true, KindRuntime: true, KindIdentity: true,
 }
 
+// HasDefault : la section kind a un provider par défaut (le premier, ou
+// celui marqué default)
+func HasDefault(kind string) bool { return withDefault[kind] }
+
 // checkable : ce que toutes les interfaces de providers ont en commun
 type checkable interface {
 	ID() string
@@ -172,6 +176,9 @@ func (r *Registry) Lookup(kind, id string) (Info, error) {
 	info := Info{Kind: kind, ID: p.ID(), Default: p.ID() == r.current()[kind].def}
 	if pl, ok := p.(interface{ Platform() string }); ok {
 		info.Platform = pl.Platform()
+	}
+	if t, ok := p.(interface{ Type() string }); ok {
+		info.Type = t.Type()
 	}
 	return info, nil
 }

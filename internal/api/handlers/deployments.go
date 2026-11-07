@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -11,16 +12,15 @@ import (
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/environments"
-	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/go-chi/chi/v5"
 )
 
 // ListDeployments liste les déploiements de tous les runtimes (ou du seul
 // runtime ?provider=). Un runtime injoignable est journalisé et sauté : les
 // autres restent visibles.
-func ListDeployments(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func ListDeployments(d *app.Deps) http.HandlerFunc {
+	providers := d.Providers
 	return func(w http.ResponseWriter, r *http.Request) {
 		ids := providers.List(provider.KindRuntime)
 		if rtID := r.URL.Query().Get("provider"); rtID != "" {
@@ -54,9 +54,10 @@ func ListDeployments(providers *provider.Registry, db *database.DB) http.Handler
 // promotions, et un environnement avec approbation fait attendre la demande
 // d'un developer jusqu'à l'accord d'un lead de l'équipe.
 // Les variables de l'application viennent de sa fiche, pas de la demande.
-func Deploy(providers *provider.Registry, db *database.DB, stacks *gitops.StackLoader,
-	envs *environments.Holder, runner *tasks.Runner) http.HandlerFunc {
+func Deploy(d *app.Deps) http.HandlerFunc {
+	providers, db, stacks, runner := d.Providers, d.DB, d.Stacks, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		var req struct {
 			ProjectName     string `json:"project_name"`
 			Environment     string `json:"environment"`
@@ -81,7 +82,7 @@ func Deploy(providers *provider.Registry, db *database.DB, stacks *gitops.StackL
 
 		rtID := req.RuntimeProvider
 		approval := false
-		if len(envs.List()) > 0 {
+		if len(envs) > 0 {
 			env, _, found := envs.Find(req.Environment)
 			switch {
 			case !found:
@@ -146,15 +147,10 @@ func needsApproval(r *http.Request, env environments.Environment, proj *database
 }
 
 // envNames : les environnements, pour les messages d'erreur
-func envNames(envs *environments.Holder) string {
-	names := make([]string, 0, len(envs.List()))
-	for _, e := range envs.List() {
-		names = append(names, e.Name)
-	}
-	return strings.Join(names, ", ")
-}
+func envNames(envs environments.List) string { return strings.Join(envs.Names(), ", ") }
 
-func StopDeployment(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func StopDeployment(d *app.Deps) http.HandlerFunc {
+	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		rtID := r.URL.Query().Get("provider")
@@ -174,7 +170,8 @@ func StopDeployment(providers *provider.Registry, db *database.DB) http.HandlerF
 	}
 }
 
-func RestartDeployment(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func RestartDeployment(d *app.Deps) http.HandlerFunc {
+	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		rtID := r.URL.Query().Get("provider")
@@ -194,7 +191,8 @@ func RestartDeployment(providers *provider.Registry, db *database.DB) http.Handl
 	}
 }
 
-func GetLogs(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func GetLogs(d *app.Deps) http.HandlerFunc {
+	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		rtID := r.URL.Query().Get("provider")

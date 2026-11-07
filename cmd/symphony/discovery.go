@@ -25,20 +25,20 @@ func buildDiscovery(cfg *config.Config, providers provider.Directory) (gitops.Di
 	if dc.Interval != "" {
 		d, err := time.ParseDuration(dc.Interval)
 		if err != nil {
-			return settings, fmt.Errorf("catalogue.discovery.interval %q : durée invalide (ex. 5m, 1h)", dc.Interval)
+			return settings, fmt.Errorf("interval %q : durée invalide (ex. 5m, 1h)", dc.Interval)
 		}
 		if d < time.Minute {
-			return settings, fmt.Errorf("catalogue.discovery.interval %s : 1m minimum", dc.Interval)
+			return settings, fmt.Errorf("interval %s : 1m minimum", dc.Interval)
 		}
 		settings.Interval = d
 	}
 	if len(dc.Sources) == 0 {
-		return settings, errors.New("catalogue.discovery.sources : au moins un groupe à scanner")
+		return settings, errors.New("sources : au moins un groupe à scanner")
 	}
 	var errs []error
 	seen := map[string]bool{}
 	for i, s := range dc.Sources {
-		where := fmt.Sprintf("catalogue.discovery.sources[%d]", i)
+		where := fmt.Sprintf("sources[%d]", i)
 		fail := func(format string, a ...any) {
 			errs = append(errs, fmt.Errorf("%s : %s", where, fmt.Sprintf(format, a...)))
 		}

@@ -9,11 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/config"
 	"github.com/clemuscle/symphony/internal/gitops"
-	"github.com/clemuscle/symphony/internal/webhook"
+	"github.com/clemuscle/symphony/internal/provider"
 )
 
 // fakeGitLab sert les fichiers bruts d'un repo (chemin → contenu), comme
@@ -83,6 +84,49 @@ func TestLoadConfigLocal(t *testing.T) {
 	}
 }
 
+// loadConfig lit le bootstrap puis la configuration qu'il désigne
+func loadConfig(path string) (*config.Config, error) {
+	src, err := newConfigSource(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg, _, err := src.load()
+	return cfg, err
+}
+
+// buildConfig : declare puis build, comme compile, sans les réglages
+func buildConfig(cfg *config.Config) (*provider.Registry, *config.Config, error) {
+	if _, err := declare(cfg); err != nil {
+		return nil, nil, err
+	}
+	reg, resolved, _, err := build(cfg, false)
+	return reg, resolved, err
+}
+
+// newTestWatcher : un configWatcher qui a mis en place cfg (contenu raw, lu
+// dans source)
+func newTestWatcher(t *testing.T, source *configSource, cfg *config.Config, raw []byte) *configWatcher {
+	t.Helper()
+	codec, _, _ := auth.NewCodec("")
+	c, err := compile(cfg, codec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := provider.NewRegistry()
+	syncer := gitops.NewSyncer(providers, catalogue.NewStore(), func() ([]gitops.ProjectRef, error) { return nil, nil }, "")
+	w := &configWatcher{
+		source:    source,
+		providers: providers,
+		live:      app.NewLive(c.settings),
+		syncer:    syncer,
+		discovery: gitops.NewDiscoverer(providers, nil, syncer.File, func() {}),
+		stacks:    gitops.NewStackLoader(providers, nil, gitops.StackSource{}),
+		codec:     codec,
+	}
+	w.install(raw, cfg, c, true)
+	return w
+}
+
 func TestConfigWatcher(t *testing.T) {
 	const v1 = `providers:
   scm:
@@ -105,22 +149,8 @@ func TestConfigWatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers, _, err := buildProviders(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	syncer := gitops.NewSyncer(providers, catalogue.NewStore(), func() ([]gitops.ProjectRef, error) { return nil, nil }, "")
-	codec, _, _ := auth.NewCodec("")
-	w := &configWatcher{
-		source:    source,
-		providers: providers,
-		syncer:    syncer,
-		stacks:    gitops.NewStackLoader(providers, nil, gitops.StackSource{Repo: "root/stacks", Branch: "main", Path: "stacks"}),
-		security:  auth.NewHolder(&auth.Policy{}),
-		webhooks:  webhook.NewHolder(nil),
-		codec:     codec,
-		last:      raw,
-	}
+	w := newTestWatcher(t, source, cfg, raw)
+	providers := w.providers
 	assertSCM := func(want string) {
 		t.Helper()
 		if got := providers.List("scm"); len(got) != 1 || got[0] != want {
@@ -170,21 +200,6 @@ func TestConfigWatcher(t *testing.T) {
 	if st.ReadError != "" || st.Refused != nil || st.Revision != config.Revision([]byte(v1)) ||
 		st.Source != "test" || st.Types["ci/ci-a"] != "gitlab_ci" || st.Types["secrets/env"] != "env" {
 		t.Errorf("statut après application = %+v", st)
-	}
-}
-
-func TestCatalogueFile(t *testing.T) {
-	for content, want := range map[string]string{
-		"":                                     "catalog-info.yaml",
-		"catalogue:\n  file: .symphony.yaml\n": ".symphony.yaml",
-	} {
-		cfg, err := config.Parse([]byte(content))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := catalogueFile(cfg); got != want {
-			t.Errorf("catalogueFile(%q) = %s, attendu %s", content, got, want)
-		}
 	}
 }
 

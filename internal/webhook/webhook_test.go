@@ -45,8 +45,8 @@ func post(h http.Handler, token, event, body string) *httptest.ResponseRecorder 
 func TestGitLab(t *testing.T) {
 	sink := &fakeSink{}
 	recorder := &fakeRecorder{updates: map[string]string{}}
-	holder := NewHolder(&Settings{URL: "http://symphony", Secret: "s3cret"})
-	h := GitLab(holder, sink, recorder)
+	settings := &Settings{URL: "http://symphony", Secret: "s3cret"}
+	h := GitLab(func() *Settings { return settings }, sink, recorder)
 
 	cases := []struct {
 		name, token, event, body string
@@ -73,7 +73,7 @@ func TestGitLab(t *testing.T) {
 	}
 
 	// Webhooks désactivés (pas de section webhooks) : tout est refusé
-	holder.Set(nil)
+	settings = nil
 	if rec := post(h, "", "Pipeline Hook", pipelineEvent); rec.Code != 404 {
 		t.Errorf("webhooks désactivés : code %d", rec.Code)
 	}
@@ -91,7 +91,7 @@ func sign(secret, body string) string {
 func TestGitHub(t *testing.T) {
 	sink := &fakeSink{}
 	recorder := &fakeRecorder{updates: map[string]string{}}
-	h := GitHub(NewHolder(&Settings{URL: "http://symphony", Secret: "s3cret"}), sink, recorder)
+	h := GitHub(func() *Settings { return &Settings{URL: "http://symphony", Secret: "s3cret"} }, sink, recorder)
 	send := func(signature, event, body string) int {
 		req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
 		req.Header.Set("X-Hub-Signature-256", signature)

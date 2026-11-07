@@ -32,11 +32,12 @@ func TestSend(t *testing.T) {
 	for _, c := range []*channel{payments, platform, broken} {
 		providers.RegisterNotifications(c)
 	}
-	d := New(providers, &Settings{
+	settings := &Settings{
 		URL:     "https://symphony.test/",
 		Teams:   map[string][]string{"team-payments": {"payments", "broken"}},
 		Default: []string{"platform"},
-	})
+	}
+	d := New(providers, func() *Settings { return settings })
 	sent := make(chan string, 10)
 	d.sent = func(id string, err error) { sent <- id }
 
@@ -58,7 +59,7 @@ func TestSend(t *testing.T) {
 	}
 
 	// Sans section notifications : rien, pas de lien
-	d.Set(nil)
+	settings = nil
 	d.Send("team-payments", provider.Notification{Title: "d"})
 	if d.Link("/tasks") != "" || len(d.Channels("team-payments")) != 0 {
 		t.Error("notifications sans configuration")

@@ -128,7 +128,7 @@ func TestCheckInfraRuntimes(t *testing.T) {
 	stack := &gitops.Stack{ID: "db", RTProvider: "docker",
 		Infra: &catalogue.Infra{Kubernetes: "deploy/infra"},
 		Files: []gitops.FileRule{{Path: "deploy/infra", When: gitops.When{"postgres": true}}}}
-	envs := environments.NewHolder([]environments.Environment{{Name: "staging", Runtime: "docker"}, {Name: "production", Runtime: "k8s"}})
+	envs := environments.List{{Name: "staging", Runtime: "docker"}, {Name: "production", Runtime: "k8s"}}
 	req := CreateProjectRequest{Parameters: map[string]any{"postgres": true}}
 	if err := checkInfraRuntimes(providers, envs, stack, req); err == nil || !strings.Contains(err.Error(), "staging tourne sur docker") {
 		t.Errorf("staging sur Docker : %v", err)
@@ -145,7 +145,7 @@ func TestCheckInfraRuntimes(t *testing.T) {
 	}
 	// Sans environnements : le runtime du projet
 	req.Parameters["postgres"] = true
-	if err := checkInfraRuntimes(providers, environments.NewHolder(nil), stack, req); err == nil {
+	if err := checkInfraRuntimes(providers, nil, stack, req); err == nil {
 		t.Error("runtime docker sans environnements accepté")
 	}
 }

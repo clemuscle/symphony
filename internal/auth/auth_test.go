@@ -106,7 +106,7 @@ func newTestHolder(t *testing.T, idp *fakeIdP) *Holder {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewHolder(&Policy{Auth: a})
+	return NewHolder(func() *Policy { return &Policy{Auth: a} })
 }
 
 // protected : route protégée par Authenticate puis Require(min), qui renvoie l'utilisateur
@@ -256,7 +256,7 @@ func TestBearer(t *testing.T) {
 }
 
 func TestDisabled(t *testing.T) {
-	h := NewHolder(&Policy{})
+	h := NewHolder(func() *Policy { return &Policy{} })
 	rec := httptest.NewRecorder()
 	protected(h, RoleAdmin).ServeHTTP(rec, httptest.NewRequest("DELETE", "/api/v1/projects/x", nil))
 	if rec.Code != 200 {
@@ -273,7 +273,7 @@ func TestDisabled(t *testing.T) {
 }
 
 func TestCORS(t *testing.T) {
-	h := NewHolder(&Policy{CORSOrigins: []string{"https://portail.example.com"}})
+	h := NewHolder(func() *Policy { return &Policy{CORSOrigins: []string{"https://portail.example.com"}} })
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 	for origin, allowed := range map[string]bool{"https://portail.example.com": true, "https://evil.test": false} {
 		req := httptest.NewRequest("GET", "/api/v1/services", nil)

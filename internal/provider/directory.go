@@ -14,6 +14,7 @@ type Directory interface {
 type Info struct {
 	Kind     string
 	ID       string
+	Type     string // type de la configuration (docker, prometheus…), s'il est connu
 	Platform string // forge d'un SCM ou d'un CI (gitlab, github) ; vide sinon
 	Default  bool
 }

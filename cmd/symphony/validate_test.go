@@ -167,7 +167,7 @@ func TestValidateUnknownOfficial(t *testing.T) {
 		"symphony.yaml": strings.Replace(validConfig, "official: [api-rest-go]", "official: [api-rest-cobol]", 1),
 	})
 	code, out := validate(t, "-config", filepath.Join(dir, "symphony.yaml"))
-	if code != 1 || !strings.Contains(out, `stacks.official : "api-rest-cobol" inconnue`) {
+	if code != 1 || !strings.Contains(out, `official : "api-rest-cobol" inconnue`) {
 		t.Errorf("code %d :\n%s", code, out)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,7 +25,6 @@ import (
 	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/provider/fake"
 	"github.com/clemuscle/symphony/internal/tasks"
-	"github.com/clemuscle/symphony/internal/webhook"
 )
 
 // stack minimale avec des paramètres, poussée dans le repo de stacks de la forge
@@ -106,7 +106,6 @@ func TestIntegration(t *testing.T) {
 	name := fmt.Sprintf("it-%d", time.Now().UnixNano()%1e9)
 	vault := fake.NewSecrets("vault")
 	providers.RegisterSecrets(vault, true)
-	appSecrets := handlers.NewAppSecrets("vault")
 
 	store := catalogue.NewStore()
 	syncer := gitops.NewSyncer(providers, store, func() ([]gitops.ProjectRef, error) {
@@ -117,24 +116,27 @@ func TestIntegration(t *testing.T) {
 		}
 		return refs, err
 	}, "")
-	envs := environments.NewHolder([]environments.Environment{
-		{Name: "staging", Runtime: "docker-local"},
-		{Name: "production", Runtime: "argocd-k3s", Protected: true},
+	live := app.NewLive(&app.Settings{
+		AppSecrets: "vault",
+		Environments: environments.List{
+			{Name: "staging", Runtime: "docker-local"},
+			{Name: "production", Runtime: "argocd-k3s", Protected: true},
+		},
 	})
 	runner := tasks.NewRunner(db, providers)
 	runner.PollInterval = 100 * time.Millisecond
-	hooks := webhook.NewHolder(nil)
-	handlers.RegisterTasks(runner, handlers.TaskDeps{
-		Providers: providers, DB: db, Stacks: stacks, Syncer: syncer, Webhooks: hooks, Store: store, Envs: envs,
-		Secrets: appSecrets,
-	})
+	discovery := gitops.NewDiscoverer(providers, handlers.DiscoveryStore{DB: db, Providers: providers}, syncer.File, syncer.ForceSync)
+	deps := &app.Deps{
+		Providers: providers, Live: live, DB: db, Store: store, Syncer: syncer, Discovery: discovery,
+		Stacks: stacks, Runner: runner, Security: auth.NewHolder(func() *auth.Policy { return live.Get().Policy }),
+		ConfigStatus: func() config.Status { return config.Status{} },
+	}
+	handlers.RegisterTasks(deps)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runner.Start(ctx, 2)
 
-	discovery := gitops.NewDiscoverer(providers, handlers.DiscoveryStore{DB: db, Providers: providers}, syncer.File, syncer.ForceSync)
-	srv := httptest.NewServer(NewServer(providers, store, db, syncer, discovery, stacks,
-		auth.NewHolder(&auth.Policy{}), runner, hooks, envs, nil, appSecrets, nil, func() config.Status { return config.Status{} }))
+	srv := httptest.NewServer(NewServer(deps))
 	defer srv.Close()
 
 	call := func(method, path string, body any) (int, map[string]any) {

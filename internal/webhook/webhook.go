@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync/atomic"
 
 	"github.com/clemuscle/symphony/internal/metrics"
 	githubactions "github.com/clemuscle/symphony/internal/provider/ci/githubactions"
@@ -36,24 +35,6 @@ func (s *Settings) Endpoint(platform string) string {
 	return strings.TrimRight(s.URL, "/") + "/webhooks/" + platform
 }
 
-// Holder porte les réglages, remplacés au rechargement de la configuration
-type Holder struct{ p atomic.Pointer[Settings] }
-
-func NewHolder(s *Settings) *Holder {
-	h := &Holder{}
-	h.Set(s)
-	return h
-}
-
-func (h *Holder) Set(s *Settings) {
-	if s == nil {
-		s = &Settings{}
-	}
-	h.p.Store(s)
-}
-
-func (h *Holder) Get() *Settings { return h.p.Load() }
-
 // Sink reçoit les événements de pipeline (tasks.Runner)
 type Sink interface {
 	PipelineEvent(repo, pipelineID, status, webURL string)
@@ -69,10 +50,10 @@ const maxBody = 1 << 20 // un événement de pipeline fait quelques Ko
 // GitLab traite POST /webhooks/gitlab. Route publique : l'appelant est
 // authentifié par le secret (en-tête X-Gitlab-Token), comparé en temps
 // constant. Les événements autres que les pipelines sont acquittés et ignorés.
-func GitLab(settings *Holder, sink Sink, recorder StatusRecorder) http.HandlerFunc {
+func GitLab(settings func() *Settings, sink Sink, recorder StatusRecorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		event := r.Header.Get("X-Gitlab-Event")
-		s := settings.Get()
+		s := settings()
 		if !s.Enabled() {
 			metrics.Webhook("gitlab", event, "refused")
 			http.Error(w, "webhooks désactivés", http.StatusNotFound)
@@ -144,10 +125,10 @@ func parsePipeline(body []byte) (repo, id, status, webURL string, err error) {
 // par GitHub avec le secret (HMAC-SHA256, en-tête X-Hub-Signature-256),
 // vérifié en temps constant avant toute lecture. Seuls les événements
 // workflow_run font avancer les tâches ; ping et les autres sont acquittés.
-func GitHub(settings *Holder, sink Sink, recorder StatusRecorder) http.HandlerFunc {
+func GitHub(settings func() *Settings, sink Sink, recorder StatusRecorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		event := r.Header.Get("X-GitHub-Event")
-		s := settings.Get()
+		s := settings()
 		if !s.Enabled() {
 			metrics.Webhook("github", event, "refused")
 			http.Error(w, "webhooks désactivés", http.StatusNotFound)

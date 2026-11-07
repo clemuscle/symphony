@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func TestProjectSecrets(t *testing.T) {
 	vault := fake.NewSecrets("vault")
 	providers := provider.NewRegistry()
 	providers.RegisterSecrets(vault, true)
-	apps := NewAppSecrets("vault")
+	d := &app.Deps{Providers: providers, DB: db, Live: app.NewLive(&app.Settings{AppSecrets: "vault"})}
 
 	name := fmt.Sprintf("sec-%d", time.Now().UnixNano()%1e9)
 	if err := db.CreateProject(&database.Project{Name: name, RepoPath: "apps/" + name, Team: "team-payments"}); err != nil {
@@ -34,9 +35,9 @@ func TestProjectSecrets(t *testing.T) {
 	t.Cleanup(func() { db.DeleteProject(name, "apps/"+name) })
 
 	r := chi.NewRouter()
-	r.Get("/projects/{name}/secrets", ListProjectSecrets(providers, db, apps))
-	r.Put("/projects/{name}/secrets/{secret}", PutProjectSecret(providers, db, apps))
-	r.Delete("/projects/{name}/secrets/{secret}", DeleteProjectSecret(providers, db, apps))
+	r.Get("/projects/{name}/secrets", ListProjectSecrets(d))
+	r.Put("/projects/{name}/secrets/{secret}", PutProjectSecret(d))
+	r.Delete("/projects/{name}/secrets/{secret}", DeleteProjectSecret(d))
 	call := func(u *auth.User, method, path string, body any) (int, string) {
 		var buf bytes.Buffer
 		if body != nil {
@@ -95,7 +96,7 @@ func TestProjectSecrets(t *testing.T) {
 	}
 
 	// Sans section app_secrets : liste vide, écriture refusée
-	apps.Set("")
+	d.Live.Set(&app.Settings{})
 	if code, body := call(bob, "GET", base, nil); code != 200 || !strings.Contains(body, `"provider":""`) {
 		t.Errorf("désactivé, liste : %d %s", code, body)
 	}

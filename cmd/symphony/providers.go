@@ -3,13 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/clemuscle/symphony/internal/config"
-	"github.com/clemuscle/symphony/internal/environments"
 	"github.com/clemuscle/symphony/internal/provider"
 	githubci "github.com/clemuscle/symphony/internal/provider/ci/githubactions"
 	gitlabci "github.com/clemuscle/symphony/internal/provider/ci/gitlabci"
@@ -26,203 +23,268 @@ import (
 	dockerrt "github.com/clemuscle/symphony/internal/provider/runtime/docker"
 	githubscm "github.com/clemuscle/symphony/internal/provider/scm/github"
 	gitlabscm "github.com/clemuscle/symphony/internal/provider/scm/gitlab"
+	envsecrets "github.com/clemuscle/symphony/internal/provider/secrets/env"
+	vaultsecrets "github.com/clemuscle/symphony/internal/provider/secrets/vault"
 )
 
-// buildProviders crée les providers de la configuration dans un nouveau
-// registry, enveloppés pour mesurer leurs appels (/metrics). La configuration
-// est d'abord validée (types et clés connus, clés requises présentes), puis
-// résolue avec les providers de secrets (secret://), qui viennent en premier ;
-// elle est renvoyée résolue, pour la politique d'accès et les webhooks. Toute
-// erreur fait refuser la configuration entière : une configuration à moitié
-// appliquée retirerait des providers qui marchaient.
-func buildProviders(cfg *config.Config) (*provider.Registry, *config.Config, error) {
-	return assembleProviders(cfg, registerSecrets)
+// providerType : un type de provider : les clés de sa configuration, sa forge
+// et sa construction. Une clé inconnue ou une clé requise absente fait
+// refuser la configuration ; oneOf : au moins une de ces clés (un jeton, ou un
+// SCM dont reprendre le jeton).
+type providerType struct {
+	required, optional, oneOf []string
+	platform                  string // forge d'un SCM, d'un CI ou d'un registry
+	// build crée le provider (définition résolue) et l'enregistre, enveloppé
+	// pour mesurer ses appels (/metrics)
+	build func(def config.ProviderDef, b *builder) error
 }
 
-// assembleProviders : buildProviders, avec les providers de secrets créés par
-// secrets (des vrais, ou des substituts pour symphony validate)
-func assembleProviders(cfg *config.Config, secrets func(*provider.Registry, []config.ProviderDef) error) (*provider.Registry, *config.Config, error) {
-	if err := validateProviders(cfg.Providers); err != nil {
-		return nil, nil, err
-	}
-	providers := provider.NewRegistry()
-	if err := secrets(providers, cfg.Providers.Secrets); err != nil {
-		return nil, nil, err
-	}
-	resolved, err := resolveConfig(cfg, providers.Secrets)
-	if err != nil {
-		return nil, nil, err
-	}
+// observedBy : clés de chaque runtime qui désignent ses providers
+// d'observabilité (lues par l'API, pas par le runtime)
+var observedBy = []string{"metrics", "logs"}
 
-	var errs []error
-	fail := func(kind string, def config.ProviderDef, err error) {
-		errs = append(errs, fmt.Errorf("providers.%s %s : %w", kind, def.ID, err))
-	}
-	for _, def := range resolved.Providers.SCM {
-		p, err := newSCM(def)
-		if err != nil {
-			fail("scm", def, err)
-			continue
-		}
-		providers.RegisterSCM(instrumented.SCM(p), def.Default)
-	}
-	for _, def := range resolved.Providers.CI {
-		token, err := tokenOf(def, resolved)
-		if err != nil {
-			fail("ci", def, err)
-			continue
-		}
-		switch def.Type {
-		case "gitlab_ci":
-			providers.RegisterCI(instrumented.CI(gitlabci.New(def.ID, def.Config["url"], token)), def.Default)
-		case "github_actions":
-			providers.RegisterCI(instrumented.CI(githubci.New(def.ID, token)), def.Default)
-		}
-	}
-	for _, def := range resolved.Providers.Registry {
-		token, err := tokenOf(def, resolved)
-		if err != nil {
-			fail("registry", def, err)
-			continue
-		}
-		switch def.Type {
-		case "gitlab_registry":
-			providers.RegisterRegistry(instrumented.Registry(gitlabregistry.New(def.ID, def.Config["url"], def.Config["registry_host"], token)), def.Default)
-		case "ghcr":
-			providers.RegisterRegistry(instrumented.Registry(ghcr.New(def.ID, def.Config["owner"], token)), def.Default)
-		}
-	}
-	for _, def := range resolved.Providers.Runtime {
-		var rt provider.RuntimeProvider
-		var err error
-		switch def.Type {
-		case "docker":
-			rt, err = newDocker(def)
-		case "argocd":
-			rt, err = newArgoCD(def, providers)
-		}
-		if err != nil {
-			fail("runtime", def, err)
-			continue
-		}
-		providers.RegisterRuntime(instrumented.Runtime(rt), def.Default)
-	}
-	for _, def := range resolved.Providers.Identity {
-		p, err := newIdentity(def)
-		if err != nil {
-			fail("identity", def, err)
-			continue
-		}
-		providers.RegisterIdentity(instrumented.Identity(p), def.Default)
-	}
-	for _, def := range resolved.Providers.Observability {
-		p, err := newObservability(def)
-		if err != nil {
-			fail("observability", def, err)
-			continue
-		}
-		providers.RegisterObservability(instrumented.Observability(p))
-	}
-	for _, def := range resolved.Providers.Notifications {
-		p, err := newNotifications(def)
-		if err != nil {
-			fail("notifications", def, err)
-			continue
-		}
-		providers.RegisterNotifications(instrumented.Notifications(p))
-	}
-	// Environnements : leurs runtimes doivent exister dans cette configuration
-	if err := environments.Validate(resolved.Environments, func(rt string) bool {
-		_, err := providers.Runtime(rt)
-		return rt != "" && err == nil
-	}); err != nil {
-		errs = append(errs, err)
-	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, nil, err
-	}
-
-	if _, err := providers.SCM(""); err != nil {
-		return nil, nil, fmt.Errorf("pas de provider SCM par défaut: %w", err)
-	}
-	return providers, resolved, nil
+// providerTypes : les types connus, par section
+var providerTypes = map[string]map[string]providerType{
+	provider.KindSecrets: {
+		"vault": {
+			required: []string{"url"},
+			optional: []string{"namespace", "mount", "kv_version", "token", "role_id", "secret_id", "approle_mount"},
+			build: func(def config.ProviderDef, b *builder) error {
+				p, err := newVault(def)
+				if err == nil {
+					b.reg.RegisterSecrets(instrumented.Secrets(p), def.Default)
+				}
+				return err
+			},
+		},
+		"env": {build: func(def config.ProviderDef, b *builder) error {
+			b.reg.RegisterSecrets(instrumented.Secrets(envsecrets.New(def.ID)), def.Default)
+			return nil
+		}},
+	},
+	provider.KindSCM: {
+		"gitlab": {required: []string{"url", "token"}, optional: []string{"namespace"}, platform: "gitlab",
+			build: func(def config.ProviderDef, b *builder) error {
+				c := def.Config
+				b.reg.RegisterSCM(instrumented.SCM(gitlabscm.New(def.ID, c["url"], c["token"]).WithNamespace(c["namespace"])), def.Default)
+				return nil
+			}},
+		"github": {required: []string{"token"}, optional: []string{"org"}, platform: "github",
+			build: func(def config.ProviderDef, b *builder) error {
+				b.reg.RegisterSCM(instrumented.SCM(githubscm.New(def.ID, def.Config["token"], def.Config["org"])), def.Default)
+				return nil
+			}},
+	},
+	provider.KindCI: {
+		"gitlab_ci": {required: []string{"url"}, oneOf: []string{"token", "scm_ref"}, platform: "gitlab",
+			build: func(def config.ProviderDef, b *builder) error {
+				token, err := b.token(def)
+				if err == nil {
+					b.reg.RegisterCI(instrumented.CI(gitlabci.New(def.ID, def.Config["url"], token)), def.Default)
+				}
+				return err
+			}},
+		"github_actions": {oneOf: []string{"token", "scm_ref"}, platform: "github",
+			build: func(def config.ProviderDef, b *builder) error {
+				token, err := b.token(def)
+				if err == nil {
+					b.reg.RegisterCI(instrumented.CI(githubci.New(def.ID, token)), def.Default)
+				}
+				return err
+			}},
+	},
+	provider.KindRegistry: {
+		"gitlab_registry": {required: []string{"url", "registry_host"}, oneOf: []string{"token", "scm_ref"}, platform: "gitlab",
+			build: func(def config.ProviderDef, b *builder) error {
+				token, err := b.token(def)
+				if err == nil {
+					b.reg.RegisterRegistry(instrumented.Registry(gitlabregistry.New(def.ID, def.Config["url"], def.Config["registry_host"], token)), def.Default)
+				}
+				return err
+			}},
+		"ghcr": {optional: []string{"owner"}, oneOf: []string{"token", "scm_ref"}, platform: "github",
+			build: func(def config.ProviderDef, b *builder) error {
+				token, err := b.token(def)
+				if err == nil {
+					b.reg.RegisterRegistry(instrumented.Registry(ghcr.New(def.ID, def.Config["owner"], token)), def.Default)
+				}
+				return err
+			}},
+	},
+	provider.KindRuntime: {
+		"docker": {
+			optional: append([]string{"socket", "health_timeout", "tls_ca", "tls_cert", "tls_key", "public_host",
+				"traefik_domain", "traefik_network", "traefik_entrypoints", "traefik_tls", "traefik_certresolver", "traefik_port"},
+				observedBy...),
+			build: func(def config.ProviderDef, b *builder) error {
+				rt, err := newDocker(def)
+				if err == nil {
+					b.reg.RegisterRuntime(instrumented.Runtime(rt), def.Default)
+				}
+				return err
+			},
+		},
+		"argocd": {
+			required: []string{"url", "token", "repo", "repo_url"},
+			optional: append([]string{"scm_ref", "insecure", "branch", "path", "project", "cluster",
+				"namespace", "ingress_domain", "ingress_class", "ingress_port",
+				"secret_store", "secret_store_provider"}, observedBy...),
+			build: func(def config.ProviderDef, b *builder) error {
+				rt, err := newArgoCD(def, b.reg)
+				if err == nil {
+					b.reg.RegisterRuntime(instrumented.Runtime(rt), def.Default)
+				}
+				return err
+			},
+		},
+	},
+	provider.KindIdentity: {
+		"oidc": {
+			required: []string{"issuer", "client_id"},
+			optional: []string{"discovery_url", "client_secret", "redirect_url", "groups_claim"},
+			build: func(def config.ProviderDef, b *builder) error {
+				p, err := oidcidp.New(def.ID, oidcSettings(def))
+				if err == nil {
+					b.reg.RegisterIdentity(instrumented.Identity(p), def.Default)
+				}
+				return err
+			},
+		},
+		"keycloak": {
+			required: []string{"url", "realm", "client_id"},
+			optional: []string{"public_url", "client_secret", "redirect_url", "groups_claim",
+				"directory_client_id", "directory_client_secret"},
+			build: func(def config.ProviderDef, b *builder) error {
+				c := def.Config
+				// url : Keycloak vu par Symphony, public_url vu par le navigateur
+				// (défaut : url) ; l'annuaire demande un client de service
+				p, err := keycloakidp.New(def.ID, oidcSettings(def), keycloakidp.Config{
+					URL:                   c["url"],
+					PublicURL:             c["public_url"],
+					Realm:                 c["realm"],
+					DirectoryClientID:     c["directory_client_id"],
+					DirectoryClientSecret: c["directory_client_secret"],
+				})
+				if err == nil {
+					b.reg.RegisterIdentity(instrumented.Identity(p), def.Default)
+				}
+				return err
+			},
+		},
+	},
+	provider.KindNotifications: {
+		"slack": {required: []string{"webhook_url"}, build: func(def config.ProviderDef, b *builder) error {
+			p, err := slacknotify.New(def.ID, def.Config["webhook_url"])
+			if err == nil {
+				b.reg.RegisterNotifications(instrumented.Notifications(p))
+			}
+			return err
+		}},
+		"teams": {required: []string{"webhook_url"}, build: func(def config.ProviderDef, b *builder) error {
+			p, err := teamsnotify.New(def.ID, def.Config["webhook_url"])
+			if err == nil {
+				b.reg.RegisterNotifications(instrumented.Notifications(p))
+			}
+			return err
+		}},
+	},
+	provider.KindObservability: {
+		"prometheus": {required: []string{"url"}, optional: []string{"token", "slo_window"},
+			build: func(def config.ProviderDef, b *builder) error {
+				p, err := prometheusobs.New(def.ID, def.Config["url"], def.Config["token"], def.Config["slo_window"])
+				if err == nil {
+					b.reg.RegisterObservability(instrumented.Observability(p))
+				}
+				return err
+			}},
+		"loki": {required: []string{"url"}, optional: []string{"token", "tenant"},
+			build: func(def config.ProviderDef, b *builder) error {
+				p, err := lokiobs.New(def.ID, def.Config["url"], def.Config["token"], def.Config["tenant"])
+				if err == nil {
+					b.reg.RegisterObservability(instrumented.Observability(p))
+				}
+				return err
+			}},
+	},
 }
 
-// logProviders journalise les providers enregistrés
-func logProviders(msg string, providers *provider.Registry) {
-	var attrs []any
-	for _, kind := range provider.Kinds {
-		attrs = append(attrs, kind, providers.List(kind))
-	}
-	slog.Info(msg, attrs...)
+// builder : le registry en construction et les définitions déjà résolues
+type builder struct {
+	reg  *provider.Registry
+	scms map[string]config.ProviderDef // SCM résolus, par id : jeton repris par scm_ref
 }
 
-// newSCM crée un provider SCM à partir de sa définition
-func newSCM(def config.ProviderDef) (provider.SCMProvider, error) {
-	switch def.Type {
-	case "gitlab":
-		return gitlabscm.New(def.ID, def.Config["url"], def.Config["token"]).WithNamespace(def.Config["namespace"]), nil
-
-	case "github":
-		return githubscm.New(def.ID, def.Config["token"], def.Config["org"]), nil
+// token : le jeton du provider (token), sinon celui du SCM scm_ref (une seule
+// référence au secret pour GitLab et sa CI)
+func (b *builder) token(def config.ProviderDef) (string, error) {
+	if token := def.Config["token"]; token != "" {
+		return token, nil
 	}
-	return nil, fmt.Errorf("type de provider SCM %q inconnu", def.Type)
+	scm, ok := b.scms[def.Config["scm_ref"]]
+	if !ok {
+		return "", fmt.Errorf("scm_ref %q : pas de provider SCM de cet id", def.Config["scm_ref"])
+	}
+	return scm.Config["token"], nil
 }
 
-// newObservability crée un provider de métriques (prometheus) ou de
-// journaux (loki)
-func newObservability(def config.ProviderDef) (provider.ObservabilityProvider, error) {
+// boolKey : la clé booléenne key de c (true, false), def si absente
+func boolKey(c map[string]string, key string, def bool) (bool, error) {
+	switch c[key] {
+	case "":
+		return def, nil
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s %q invalide (true, false)", key, c[key])
+}
+
+func oidcSettings(def config.ProviderDef) provider.OIDCSettings {
 	c := def.Config
-	switch def.Type {
-	case "prometheus":
-		return prometheusobs.New(def.ID, c["url"], c["token"], c["slo_window"])
-	case "loki":
-		return lokiobs.New(def.ID, c["url"], c["token"], c["tenant"])
+	return provider.OIDCSettings{
+		Issuer:       c["issuer"],
+		DiscoveryURL: c["discovery_url"],
+		ClientID:     c["client_id"],
+		ClientSecret: c["client_secret"],
+		RedirectURL:  c["redirect_url"],
+		GroupsClaim:  c["groups_claim"],
 	}
-	return nil, fmt.Errorf("type de provider observability %q inconnu", def.Type)
 }
 
-// newNotifications crée un canal de notification (webhook entrant)
-func newNotifications(def config.ProviderDef) (provider.NotificationProvider, error) {
-	switch def.Type {
-	case "slack":
-		return slacknotify.New(def.ID, def.Config["webhook_url"])
-	case "teams":
-		return teamsnotify.New(def.ID, def.Config["webhook_url"])
+func newVault(def config.ProviderDef) (*vaultsecrets.Provider, error) {
+	c := def.Config
+	kv := 0
+	if v := c["kv_version"]; v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("kv_version %q invalide", v)
+		}
+		kv = n
 	}
-	return nil, fmt.Errorf("type de provider notifications %q inconnu", def.Type)
+	return vaultsecrets.New(def.ID, vaultsecrets.Config{
+		URL:          c["url"],
+		Namespace:    c["namespace"],
+		Mount:        c["mount"],
+		KVVersion:    kv,
+		Token:        c["token"],
+		RoleID:       c["role_id"],
+		SecretID:     c["secret_id"],
+		AppRoleMount: c["approle_mount"],
+	})
 }
 
-// newDocker crée le runtime Docker. health_timeout : attente maximale du
-// HEALTHCHECK de l'image à la bascule (durée Go, défaut 2m). Hôte distant :
-// socket tcp://<hôte>:2376 avec tls_ca, tls_cert et tls_key ; public_host :
-// l'hôte des URL ; traefik_* : services exposés par le Traefik de l'hôte.
+// newDocker : health_timeout, attente maximale du HEALTHCHECK de l'image à
+// la bascule (durée Go, défaut 2m) ; hôte distant : socket tcp://<hôte>:2376
+// avec tls_ca, tls_cert et tls_key ; public_host : l'hôte des URL ;
+// traefik_* : services exposés par le Traefik de l'hôte
 func newDocker(def config.ProviderDef) (*dockerrt.Provider, error) {
 	c := def.Config
-	socket := c["socket"]
-	if socket == "" {
-		socket = "/var/run/docker.sock"
-	}
 	opts := dockerrt.Options{TLSCA: c["tls_ca"], TLSCert: c["tls_cert"], TLSKey: c["tls_key"], PublicHost: c["public_host"]}
-	// symphony validate : les certificats sont des substituts, pas des PEM ;
-	// seule leur présence (les trois) et le socket tcp:// se vérifient
-	if opts.TLSCA == placeholderSecret || opts.TLSCert == placeholderSecret || opts.TLSKey == placeholderSecret {
-		if opts.TLSCA == "" || opts.TLSCert == "" || opts.TLSKey == "" {
-			return nil, fmt.Errorf("tls_ca, tls_cert et tls_key vont ensemble (certificats client de dockerd --tlsverify)")
-		}
-		if !strings.HasPrefix(socket, "tcp://") {
-			return nil, fmt.Errorf("TLS : socket tcp://<hôte>:2376 attendu")
-		}
-		opts.TLSCA, opts.TLSCert, opts.TLSKey = "", "", ""
-	}
 	if c["traefik_domain"] != "" {
-		tlsOn := true
-		switch c["traefik_tls"] {
-		case "", "true":
-		case "false":
-			tlsOn = false
-		default:
-			return nil, fmt.Errorf("traefik_tls %q invalide (true, false)", c["traefik_tls"])
+		tlsOn, err := boolKey(c, "traefik_tls", true)
+		if err != nil {
+			return nil, err
 		}
 		opts.Traefik = &dockerrt.Traefik{Domain: c["traefik_domain"], Network: c["traefik_network"],
 			Entrypoints: c["traefik_entrypoints"], TLS: tlsOn, CertResolver: c["traefik_certresolver"]}
@@ -233,15 +295,18 @@ func newDocker(def config.ProviderDef) (*dockerrt.Provider, error) {
 			}
 			opts.Traefik.Port = port
 		}
-	} else if c["traefik_network"] != "" || c["traefik_entrypoints"] != "" || c["traefik_tls"] != "" ||
-		c["traefik_certresolver"] != "" || c["traefik_port"] != "" {
-		return nil, fmt.Errorf("traefik_domain requis avec les autres clés traefik_")
+	} else {
+		for _, k := range []string{"traefik_network", "traefik_entrypoints", "traefik_tls", "traefik_certresolver", "traefik_port"} {
+			if c[k] != "" {
+				return nil, errors.New("traefik_domain requis avec les autres clés traefik_")
+			}
+		}
 	}
-	rt, err := dockerrt.NewWithOptions(def.ID, socket, opts)
+	rt, err := dockerrt.NewWithOptions(def.ID, orDefault(c["socket"], "/var/run/docker.sock"), opts)
 	if err != nil {
 		return nil, err
 	}
-	if v := def.Config["health_timeout"]; v != "" {
+	if v := c["health_timeout"]; v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {
 			return nil, fmt.Errorf("health_timeout %q invalide (ex. 90s, 2m)", v)
@@ -251,46 +316,22 @@ func newDocker(def config.ProviderDef) (*dockerrt.Provider, error) {
 	return rt, nil
 }
 
-// newIdentity crée un provider d'identité. keycloak : url est Keycloak vu par
-// Symphony, public_url vu par le navigateur (défaut : url) ; l'annuaire
-// demande un client de service (directory_client_id, directory_client_secret).
-func newIdentity(def config.ProviderDef) (provider.IdentityProvider, error) {
-	c := def.Config
-	settings := provider.OIDCSettings{
-		Issuer:       c["issuer"],
-		DiscoveryURL: c["discovery_url"],
-		ClientID:     c["client_id"],
-		ClientSecret: c["client_secret"],
-		RedirectURL:  c["redirect_url"],
-		GroupsClaim:  c["groups_claim"],
-	}
-	switch def.Type {
-	case "oidc":
-		return oidcidp.New(def.ID, settings)
-	case "keycloak":
-		return keycloakidp.New(def.ID, settings, keycloakidp.Config{
-			URL:                   c["url"],
-			PublicURL:             c["public_url"],
-			Realm:                 c["realm"],
-			DirectoryClientID:     c["directory_client_id"],
-			DirectoryClientSecret: c["directory_client_secret"],
-		})
-	}
-	return nil, fmt.Errorf("type de provider identity %q inconnu", def.Type)
-}
-
-// newArgoCD crée le runtime Argo CD. Il écrit dans le repo de déploiement avec
-// le SCM scm_ref (défaut : SCM par défaut) de la même configuration.
-func newArgoCD(def config.ProviderDef, providers *provider.Registry) (*argocdrt.Provider, error) {
-	scm, err := providers.SCM(def.Config["scm_ref"])
+// newArgoCD : le runtime écrit dans le repo de déploiement avec le SCM
+// scm_ref (défaut : SCM par défaut), construit avant lui
+func newArgoCD(def config.ProviderDef, reg *provider.Registry) (*argocdrt.Provider, error) {
+	scm, err := reg.SCM(def.Config["scm_ref"])
 	if err != nil {
 		return nil, err
 	}
 	c := def.Config
+	insecure, err := boolKey(c, "insecure", false)
+	if err != nil {
+		return nil, err
+	}
 	return argocdrt.New(def.ID, scm, argocdrt.Config{
 		URL:           c["url"],
 		Token:         c["token"],
-		Insecure:      c["insecure"] == "true",
+		Insecure:      insecure,
 		Repo:          c["repo"],
 		Branch:        c["branch"],
 		Path:          c["path"],
@@ -305,19 +346,4 @@ func newArgoCD(def config.ProviderDef, providers *provider.Registry) (*argocdrt.
 		SecretStore:         c["secret_store"],
 		SecretStoreProvider: orDefault(c["secret_store_provider"], "vault"),
 	})
-}
-
-// tokenOf : le jeton du provider (token), sinon celui du SCM scm_ref de la
-// même configuration (une seule référence au secret pour GitLab et sa CI)
-func tokenOf(def config.ProviderDef, cfg *config.Config) (string, error) {
-	if token := def.Config["token"]; token != "" {
-		return token, nil
-	}
-	ref := def.Config["scm_ref"]
-	for _, scm := range cfg.Providers.SCM {
-		if scm.ID == ref {
-			return scm.Config["token"], nil
-		}
-	}
-	return "", fmt.Errorf("scm_ref %q : pas de provider SCM de cet id", ref)
 }

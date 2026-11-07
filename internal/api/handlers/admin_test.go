@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"github.com/clemuscle/symphony/internal/app"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestCheckProviders(t *testing.T) {
 	r.RegisterRuntime(stuckRuntime{fake.NewRuntime("lent", false)}, true)
 
 	rec := httptest.NewRecorder()
-	CheckProviders(r)(rec, httptest.NewRequest("GET", "/api/v1/admin/providers/check", nil))
+	CheckProviders(&app.Deps{Providers: r})(rec, httptest.NewRequest("GET", "/api/v1/admin/providers/check", nil))
 	var got []providerCheck
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
@@ -72,7 +73,7 @@ func TestAdminStatus(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	AdminStatus(r, status, stacks, syncer, nil)(rec, httptest.NewRequest("GET", "/api/v1/admin/status", nil))
+	AdminStatus(&app.Deps{Providers: r, ConfigStatus: status, Stacks: stacks, Syncer: syncer})(rec, httptest.NewRequest("GET", "/api/v1/admin/status", nil))
 	var got struct {
 		Config    config.Status    `json:"config"`
 		Providers []providerStatus `json:"providers"`
