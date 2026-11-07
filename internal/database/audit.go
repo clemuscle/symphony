@@ -2,6 +2,7 @@ package database
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -16,8 +17,11 @@ type AuditEntry struct {
 }
 
 func (db *DB) LogAudit(action, resource string, details map[string]any, userID, ip string) error {
-	detailsJSON, _ := json.Marshal(details)
-	_, err := db.Exec(`
+	detailsJSON, err := json.Marshal(details)
+	if err != nil {
+		return fmt.Errorf("audit : détails : %w", err)
+	}
+	_, err = db.Exec(`
 		INSERT INTO audit_log (action, resource, details, user_id, ip_address)
 		VALUES ($1,$2,$3,$4,$5)`,
 		action, resource, detailsJSON, userID, ip)

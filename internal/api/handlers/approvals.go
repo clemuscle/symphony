@@ -39,7 +39,7 @@ type Approval struct {
 func ListApprovals(db *database.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u := auth.UserFrom(r.Context())
-		unfinished, err := db.ListTasks(database.TaskFilter{Unfinished: true, Limit: 1000})
+		unfinished, err := db.ListTasks(database.TaskFilter{Unfinished: true})
 		if err != nil {
 			internalError(w, r, err)
 			return

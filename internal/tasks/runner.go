@@ -127,7 +127,7 @@ func (r *Runner) Submit(kind, resource string, params any, user string) (*databa
 // Active renvoie la tâche non terminée sur resource, s'il y en a une : une
 // seule opération à la fois par projet
 func (r *Runner) Active(resource string) (*database.Task, error) {
-	tasks, err := r.store.ListTasks(database.TaskFilter{Resource: resource, Unfinished: true, Limit: 1})
+	tasks, err := r.store.ListTasks(database.TaskFilter{Resource: resource, Unfinished: true})
 	if err != nil || len(tasks) == 0 {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (r *Runner) Active(resource string) (*database.Task, error) {
 // pipelines. Rend la main aussitôt ; ctx arrête tout.
 func (r *Runner) Start(ctx context.Context, workers int) {
 	r.StartWorkers(ctx, workers)
-	unfinished, err := r.store.ListTasks(database.TaskFilter{Unfinished: true, Limit: 1000})
+	unfinished, err := r.store.ListTasks(database.TaskFilter{Unfinished: true})
 	if err != nil {
 		slog.Error("tâches : reprise impossible", "error", err)
 	}
@@ -343,7 +343,7 @@ func (r *Runner) PipelineEvent(repo, pipelineID, status, webURL string) {
 }
 
 func (r *Runner) waiting() ([]database.Task, error) {
-	unfinished, err := r.store.ListTasks(database.TaskFilter{Unfinished: true, Limit: 1000})
+	unfinished, err := r.store.ListTasks(database.TaskFilter{Unfinished: true})
 	if err != nil {
 		return nil, err
 	}

@@ -3,35 +3,23 @@ package database
 import (
 	"context"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path"
+	"sort"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
 )
 
-//go:embed migrations/001_init.sql
-var migration001 []byte
-
-//go:embed migrations/002_upgrade_legacy_schema.sql
-var migration002 []byte
-
-//go:embed migrations/003_tasks.sql
-var migration003 []byte
-
-//go:embed migrations/004_project_team.sql
-var migration004 []byte
-
-//go:embed migrations/005_project_stack.sql
-var migration005 []byte
-
-//go:embed migrations/006_project_discovery.sql
-var migration006 []byte
-
-//go:embed migrations/007_releases.sql
-var migration007 []byte
+// migrations : les fichiers NNN_*.sql, appliqués dans l'ordre de leur nom
+//
+//go:embed migrations/*.sql
+var migrations embed.FS
 
 type DB struct {
 	*sql.DB
@@ -71,18 +59,11 @@ func Connect() (*DB, error) {
 }
 
 func (db *DB) Migrate() error {
-	migrations := []struct {
-		version string
-		sql     []byte
-	}{
-		{"001", migration001},
-		{"002", migration002},
-		{"003", migration003},
-		{"004", migration004},
-		{"005", migration005},
-		{"006", migration006},
-		{"007", migration007},
+	files, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		return fmt.Errorf("migrations: %w", err)
 	}
+	sort.Strings(files)
 
 	// Une seule migration à la fois : deux instances (ou deux tests) qui
 	// démarrent ensemble sur une base neuve créeraient les mêmes tables en
@@ -98,17 +79,30 @@ func (db *DB) Migrate() error {
 	}
 	defer conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, migrationLock)
 
-	for _, m := range migrations {
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version VARCHAR(50) PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT NOW())`); err != nil {
+		return fmt.Errorf("migrations: %w", err)
+	}
+	for _, file := range files {
+		version, _, _ := strings.Cut(path.Base(file), "_")
 		var exists bool
-		err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, m.version).Scan(&exists)
-		// Si la table n'existe pas encore, on ignore l'erreur et on applique
-		if err != nil || !exists {
-			if _, err := conn.ExecContext(ctx, string(m.sql)); err != nil {
-				return fmt.Errorf("migration %s: %w", m.version, err)
-			}
-			conn.ExecContext(ctx, `INSERT INTO schema_migrations(version) VALUES($1) ON CONFLICT DO NOTHING`, m.version)
-			slog.Info("migration appliquée", "version", m.version)
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, version).Scan(&exists); err != nil {
+			return fmt.Errorf("migration %s: %w", version, err)
 		}
+		if exists {
+			continue
+		}
+		sql, err := migrations.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("migration %s: %w", version, err)
+		}
+		if _, err := conn.ExecContext(ctx, string(sql)); err != nil {
+			return fmt.Errorf("migration %s: %w", version, err)
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations(version) VALUES($1) ON CONFLICT DO NOTHING`, version); err != nil {
+			return fmt.Errorf("migration %s: %w", version, err)
+		}
+		slog.Info("migration appliquée", "version", version)
 	}
 	return nil
 }

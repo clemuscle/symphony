@@ -340,7 +340,7 @@ func ListProjects(db *database.DB, store *catalogue.Store, stacks *gitops.StackL
 			return
 		}
 		// Suppressions en cours : tâches delete_project non terminées
-		active, err := db.ListTasks(database.TaskFilter{Unfinished: true, Limit: 1000})
+		active, err := db.ListTasks(database.TaskFilter{Unfinished: true})
 		if err != nil {
 			internalError(w, r, err)
 			return
