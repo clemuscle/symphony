@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,10 +22,6 @@ import (
 
 // DefaultDiscoveryInterval : délai entre deux scans
 const DefaultDiscoveryInterval = 5 * time.Minute
-
-// ProjectNameRe : nom de projet (DNS : utilisable tel quel comme nom
-// Kubernetes, d'image et d'hôte)
-var ProjectNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // DiscoverySource : un groupe scanné, providers résolus
 type DiscoverySource struct {
@@ -427,11 +422,11 @@ func foundProject(content string, src DiscoverySource, repo provider.Repo) (Foun
 	if err != nil {
 		return FoundProject{}, err
 	}
-	if !ProjectNameRe.MatchString(f.Name) {
-		return FoundProject{}, fmt.Errorf("metadata.name %q : minuscules, chiffres et tirets, 63 caractères max.", f.Name)
+	if err := provider.CheckName("metadata.name", f.Name); err != nil {
+		return FoundProject{}, err
 	}
 	m := f.Service.Metadata
-	port := 8080
+	port := provider.DefaultPort
 	if p := m.Annotations[AnnotationPort]; p != "" {
 		port, _ = strconv.Atoi(p) // vérifié par ParseFiche
 	}

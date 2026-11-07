@@ -58,12 +58,12 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 		}
 
 		req.Name = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(req.Name), " ", "-"))
-		if !gitops.ProjectNameRe.MatchString(req.Name) {
-			respondError(w, http.StatusBadRequest, "name invalide : minuscules, chiffres et tirets, 63 caractères max.")
+		if err := provider.CheckName("name", req.Name); err != nil {
+			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if req.Port == 0 {
-			req.Port = 8080
+			req.Port = provider.DefaultPort
 		}
 		owner, err := projectTeam(auth.UserFrom(r.Context()), strings.TrimSpace(req.Owner))
 		if err != nil {

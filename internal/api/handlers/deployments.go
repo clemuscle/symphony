@@ -107,8 +107,8 @@ func Deploy(providers *provider.Registry, db *database.DB, stacks *gitops.StackL
 			respondError(w, http.StatusBadRequest, "runtime provider: "+err.Error())
 			return
 		}
-		if n := provider.DeploymentName(req.ProjectName, req.Environment); len(n) > 63 {
-			respondError(w, http.StatusBadRequest, "nom de déploiement trop long (63 caractères max.) : "+n)
+		if err := provider.CheckName("nom de déploiement", provider.DeploymentName(req.ProjectName, req.Environment)); err != nil {
+			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if busy(w, r, runner, req.ProjectName) {

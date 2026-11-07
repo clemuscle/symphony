@@ -3,12 +3,12 @@ package argocd
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"text/template"
 
+	"github.com/clemuscle/symphony/internal/provider"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,15 +27,8 @@ const (
 // restartAnnotation : changer sa valeur relance les pods (nouveau ReplicaSet)
 const restartAnnotation = "symphony/restarted-at"
 
-// nameRe : nom DNS (RFC 1123), exigé par Kubernetes pour les objets et par
-// Argo CD pour les Applications
-var nameRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
-
 func validName(name string) error {
-	if len(name) > 63 || !nameRe.MatchString(name) {
-		return fmt.Errorf("nom %q invalide pour Kubernetes (minuscules, chiffres, tirets, 63 caractères max.)", name)
-	}
-	return nil
+	return provider.CheckName("nom Kubernetes", name)
 }
 
 // service : ce que Symphony déploie, rendu en manifests
@@ -62,6 +55,10 @@ type service struct {
 	Environment string
 	MetricsPath string
 }
+
+// SecretName : le Secret des variables secrètes du service, créé par
+// External Secrets
+func (s service) SecretName() string { return s.Name + "-env" }
 
 // PodLabels : labels des pods du service, repris par Prometheus et Loki
 // (symphony_project, symphony_environment)
@@ -148,6 +145,10 @@ type kustomizeCount struct {
 
 const kustomizationHeader = "# Généré par Symphony : tag de l'image, réplicas et redémarrages du service\n"
 
+func newKustomization(resources []string) kustomization {
+	return kustomization{APIVersion: "kustomize.config.k8s.io/v1beta1", Kind: "Kustomization", Resources: resources}
+}
+
 func (k kustomization) render() (string, error) {
 	var b strings.Builder
 	b.WriteString(kustomizationHeader)
@@ -204,17 +205,14 @@ func (s service) files() (map[string]string, error) {
 		resources = append(resources, secretFile)
 	}
 
-	k, err := kustomization{
-		APIVersion: "kustomize.config.k8s.io/v1beta1",
-		Kind:       "Kustomization",
-		Resources:  resources,
-		Images:     []kustomizeImage{{Name: s.Image, NewTag: s.Tag}},
-		Replicas:   []kustomizeCount{{Name: s.Name, Count: 1}},
-	}.render()
+	k := newKustomization(resources)
+	k.Images = []kustomizeImage{{Name: s.Image, NewTag: s.Tag}}
+	k.Replicas = []kustomizeCount{{Name: s.Name, Count: 1}}
+	rendered, err := k.render()
 	if err != nil {
 		return nil, err
 	}
-	files[kustomizationFile] = k
+	files[kustomizationFile] = rendered
 	return files, nil
 }
 
@@ -225,7 +223,10 @@ func q(s string) string {
 	return string(b)
 }
 
-var funcs = template.FuncMap{"q": q}
+var funcs = template.FuncMap{
+	"q":       q,
+	"managed": func() string { return managedLabel + ": " + managedValue },
+}
 
 var deploymentTmpl = template.Must(template.New(deploymentFile).Funcs(funcs).Parse(`# Généré par Symphony
 apiVersion: apps/v1
@@ -234,7 +235,7 @@ metadata:
   name: {{.Name}}
   labels:
     app.kubernetes.io/name: {{.Name}}
-    app.kubernetes.io/managed-by: symphony
+    {{managed}}
 spec:
   replicas: 1
   selector:
@@ -270,7 +271,7 @@ spec:
             - name: {{q .Name}}
               valueFrom:
                 secretKeyRef:
-                  name: {{$.Name}}-env
+                  name: {{$.SecretName}}
                   key: {{q .Name}}
 {{- end}}
 {{- range .InfraEnv}}
@@ -297,7 +298,7 @@ metadata:
   name: {{.Name}}
   labels:
     app.kubernetes.io/name: {{.Name}}
-    app.kubernetes.io/managed-by: symphony
+    {{managed}}
 spec:
   selector:
     app.kubernetes.io/name: {{.Name}}
@@ -314,7 +315,7 @@ metadata:
   name: {{.Name}}
   labels:
     app.kubernetes.io/name: {{.Name}}
-    app.kubernetes.io/managed-by: symphony
+    {{managed}}
 spec:
 {{- if .IngressClass}}
   ingressClassName: {{q .IngressClass}}
@@ -339,17 +340,17 @@ var secretTmpl = template.Must(template.New(secretFile).Funcs(funcs).Parse(`# G�
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: {{.Name}}-env
+  name: {{.SecretName}}
   labels:
     app.kubernetes.io/name: {{.Name}}
-    app.kubernetes.io/managed-by: symphony
+    {{managed}}
 spec:
   refreshInterval: 1m
   secretStoreRef:
     kind: ClusterSecretStore
     name: {{q .SecretStore}}
   target:
-    name: {{.Name}}-env
+    name: {{.SecretName}}
   data:
 {{- range .Secrets}}
     - secretKey: {{q .Name}}

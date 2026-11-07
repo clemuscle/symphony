@@ -14,19 +14,12 @@ import (
 	"github.com/clemuscle/symphony/internal/provider"
 )
 
-// Labels des séries et des flux d'un service : ceux des pods (symphony/project,
-// symphony/environment), tels que Prometheus et Loki les nomment
-const (
-	ProjectLabel     = "symphony_project"
-	EnvironmentLabel = "symphony_environment"
-)
-
 // Selector : le sélecteur par convention d'un service (labels project et
 // environment de la requête), sans accolades, commun à PromQL et LogQL
 func Selector(labels map[string]string) string {
-	pairs := map[string]string{ProjectLabel: labels["project"]}
+	pairs := map[string]string{provider.SeriesProjectLabel: labels["project"]}
 	if env := labels["environment"]; env != "" {
-		pairs[EnvironmentLabel] = env
+		pairs[provider.SeriesEnvLabel] = env
 	}
 	keys := make([]string, 0, len(pairs))
 	for k := range pairs {

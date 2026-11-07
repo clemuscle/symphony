@@ -51,8 +51,8 @@ const (
 	managedLabel   = "app.kubernetes.io/managed-by"
 	managedValue   = "symphony"
 	stoppedLabel   = "symphony/stopped"
-	projectLabel   = "symphony/project"                       // projet déployé
-	envLabel       = "symphony/environment"                   // environnement (vide : sans)
+	projectLabel   = provider.KubeProjectLabel
+	envLabel       = provider.KubeEnvLabel
 	resourcesFinal = "resources-finalizer.argocd.argoproj.io" // supprimer l'Application supprime ses ressources
 	// imageAnnotation : l'image du service (image:tag), déployée par Symphony
 	imageAnnotation = "symphony/image"
@@ -129,7 +129,7 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 	image, tag := provider.SplitImage(req.Image, req.Tag)
 	port := req.Port
 	if port == 0 {
-		port = 8080
+		port = provider.DefaultPort
 	}
 	svc := service{
 		Name:         req.Name,

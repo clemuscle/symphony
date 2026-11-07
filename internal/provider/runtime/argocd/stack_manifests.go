@@ -116,7 +116,7 @@ func (s service) helmFiles(chart map[string]string) (map[string]string, error) {
 		v.Ingress.Enabled, v.Ingress.Host, v.Ingress.ClassName = true, s.IngressHost, s.IngressClass
 	}
 	if len(s.Secrets) > 0 {
-		v.SecretEnv = s.Name + "-env"
+		v.SecretEnv = s.SecretName()
 		secret, err := s.renderSecret()
 		if err != nil {
 			return nil, err
@@ -148,23 +148,19 @@ func (s service) kustomizeFiles(base map[string]string) (map[string]string, erro
 	if s.HasInfra {
 		resources = append(resources, infraDir)
 	}
-	k := kustomization{
-		APIVersion: "kustomize.config.k8s.io/v1beta1",
-		Kind:       "Kustomization",
-		NamePrefix: s.Name + "-",
-		Resources:  resources,
-		// Deux environnements dans le même namespace : sélecteurs distincts
-		Labels: []kustomizeLabels{{
-			Pairs:            map[string]string{"app.kubernetes.io/instance": s.Name, "app.kubernetes.io/managed-by": "symphony"},
-			IncludeSelectors: true,
-		}, {
-			// Pods seulement : les sélecteurs ne changent pas
-			Pairs:            s.PodLabels(),
-			IncludeTemplates: true,
-		}},
-		Images:   []kustomizeImage{{Name: baseName, NewName: s.Image, NewTag: s.Tag}},
-		Replicas: []kustomizeCount{{Name: baseName, Count: 1}},
-	}
+	k := newKustomization(resources)
+	k.NamePrefix = s.Name + "-"
+	k.Images = []kustomizeImage{{Name: baseName, NewName: s.Image, NewTag: s.Tag}}
+	k.Replicas = []kustomizeCount{{Name: baseName, Count: 1}}
+	// Deux environnements dans le même namespace : sélecteurs distincts
+	k.Labels = []kustomizeLabels{{
+		Pairs:            map[string]string{"app.kubernetes.io/instance": s.Name, managedLabel: managedValue},
+		IncludeSelectors: true,
+	}, {
+		// Pods seulement : les sélecteurs ne changent pas
+		Pairs:            s.PodLabels(),
+		IncludeTemplates: true,
+	}}
 	if s.IngressHost != "" {
 		ing := s
 		ing.Name = baseName // préfixé par Kustomize, comme le Service qu'il vise
@@ -191,7 +187,7 @@ func (s service) kustomizeFiles(base map[string]string) (map[string]string, erro
 		}
 		files[secretFile] = secret
 		k.Resources = append(k.Resources, secretFile)
-		envFrom = append(envFrom, map[string]any{"secretRef": map[string]string{"name": s.Name + "-env"}})
+		envFrom = append(envFrom, map[string]any{"secretRef": map[string]string{"name": s.SecretName()}})
 	}
 	var ops []map[string]any
 	if len(envFrom) > 0 {

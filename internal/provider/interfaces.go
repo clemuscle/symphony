@@ -206,15 +206,6 @@ type Deployment struct {
 	Infra []InfraResource `json:"infra,omitempty"`
 }
 
-// DeploymentName : nom du déploiement d'un projet dans un environnement
-// (<projet>-<environnement>), le projet seul sans environnement
-func DeploymentName(project, environment string) string {
-	if environment == "" {
-		return project
-	}
-	return project + "-" + environment
-}
-
 // ─── SECRETS ──────────────────────────────────────────────────────────────────
 
 // SecretsProvider lit des secrets (Vault, variables d'environnement…). La

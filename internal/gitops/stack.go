@@ -127,8 +127,6 @@ type stackDoc struct {
 // Plateformes des CI (provider.SCMProvider.Platform)
 var ciPlatforms = []string{"gitlab", "github"}
 
-var stackNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
-
 // parseStack lit le stack.yaml (ou template.yaml) du dossier dir. Le nom de
 // la stack doit être celui du dossier, ce qui garantit des id uniques.
 func parseStack(dir, file, content string) (Stack, error) {
@@ -146,8 +144,8 @@ func parseStack(dir, file, content string) (Stack, error) {
 		return Stack{}, fmt.Errorf("kind %q, attendu Stack", doc.Kind)
 	}
 	name := doc.Metadata.Name
-	if !stackNameRe.MatchString(name) {
-		return Stack{}, fmt.Errorf("metadata.name %q invalide (minuscules, chiffres, tirets)", name)
+	if err := provider.CheckName("metadata.name", name); err != nil {
+		return Stack{}, err
 	}
 	if name != path.Base(dir) {
 		return Stack{}, fmt.Errorf("metadata.name %q différent du dossier %q", name, path.Base(dir))
@@ -456,10 +454,7 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-var (
-	envNameRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	secretNameRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
-)
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // CheckInfra vérifie l'infra d'une stack (ou d'une fiche) : un dossier du
 // repo, et des variables lues dans les secrets que cette infra crée
@@ -472,7 +467,7 @@ func CheckInfra(in *catalogue.Infra) error {
 		if !envNameRe.MatchString(name) {
 			return fmt.Errorf("env.%s : nom de variable invalide", name)
 		}
-		if !secretNameRe.MatchString(ref.Secret) || ref.Key == "" {
+		if provider.CheckName("secret", ref.Secret) != nil || ref.Key == "" {
 			return fmt.Errorf("env.%s : secret (nom DNS, sans le préfixe du déploiement) et key requis", name)
 		}
 	}

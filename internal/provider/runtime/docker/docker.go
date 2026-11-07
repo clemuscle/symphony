@@ -192,7 +192,7 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 
 	containerPort := req.Port
 	if containerPort == 0 {
-		containerPort = 8080
+		containerPort = provider.DefaultPort
 	}
 	portKey := fmt.Sprintf("%d/tcp", containerPort)
 
@@ -232,9 +232,9 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 	}
 
 	labels := map[string]string{
-		"symphony":             "true",
-		"symphony.project":     orName(req.Project, req.Name),
-		"symphony.environment": req.Environment,
+		provider.DockerManagedLabel: "true",
+		provider.DockerProjectLabel: orName(req.Project, req.Name),
+		provider.DockerEnvLabel:     req.Environment,
 	}
 	hostConfig := map[string]any{
 		"RestartPolicy": map[string]string{"Name": restartPolicy},
@@ -499,8 +499,8 @@ func (p *Provider) Status(deploymentID string) (*provider.Deployment, error) {
 		Name: name,
 		// Projet et environnement : labels posés à la création (le conteneur
 		// peut garder son nom provisoire <nom>-next si le renommage a échoué)
-		Project:     orName(info.Config.Labels["symphony.project"], name),
-		Environment: info.Config.Labels["symphony.environment"],
+		Project:     orName(info.Config.Labels[provider.DockerProjectLabel], name),
+		Environment: info.Config.Labels[provider.DockerEnvLabel],
 		Image:       info.Config.Image,
 		Status:      info.State.Status,
 		Port:        info.hostPort(),
@@ -511,9 +511,13 @@ func (p *Provider) Status(deploymentID string) (*provider.Deployment, error) {
 }
 
 func (p *Provider) List() ([]provider.Deployment, error) {
-	data, _, err := p.docker("GET", "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22symphony%3Dtrue%22%5D%7D", nil)
+	filters := url.QueryEscape(fmt.Sprintf(`{"label":["%s=true"]}`, provider.DockerManagedLabel))
+	data, status, err := p.docker("GET", "/containers/json?all=true&filters="+filters, nil)
 	if err != nil {
 		return nil, err
+	}
+	if status != 200 {
+		return nil, fmt.Errorf("docker ps: status %d — %s", status, strings.TrimSpace(string(data)))
 	}
 
 	var containers []struct {
@@ -549,8 +553,8 @@ func (p *Provider) List() ([]provider.Deployment, error) {
 		deployments = append(deployments, provider.Deployment{
 			ID:          c.ID[:12],
 			Name:        name,
-			Project:     orName(c.Labels["symphony.project"], name),
-			Environment: c.Labels["symphony.environment"],
+			Project:     orName(c.Labels[provider.DockerProjectLabel], name),
+			Environment: c.Labels[provider.DockerEnvLabel],
 			Image:       c.Image,
 			Status:      c.State,
 			URL:         depURL,
@@ -581,7 +585,7 @@ func (p *Provider) Logs(deploymentID string, lines int) (string, error) {
 // toutes les images locales de leur repo, quel que soit le tag. Une image
 // encore utilisée par un autre container est gardée.
 func (p *Provider) Remove(name string) error {
-	filters := url.QueryEscape(fmt.Sprintf(`{"label":["symphony.project=%s"]}`, name))
+	filters := url.QueryEscape(fmt.Sprintf(`{"label":["%s=%s"]}`, provider.DockerProjectLabel, name))
 	data, status, err := p.docker("GET", "/containers/json?all=true&filters="+filters, nil)
 	if err != nil {
 		return err

@@ -37,12 +37,9 @@ type Project struct {
 	Deleting bool `json:"deleting,omitempty"`
 }
 
-// Défauts d'un projet : branche d'un repo créé par Symphony, et port de
-// l'appli quand la fiche n'en dit rien
-const (
-	DefaultBranch = "main"
-	DefaultPort   = 8080
-)
+// DefaultBranch : branche d'un projet dont la base ne connaît pas la branche
+// (projets antérieurs à la migration 006)
+const DefaultBranch = "main"
 
 func (db *DB) CreateProject(p *Project) error {
 	params, err := jsonParams(p.StackParameters)
