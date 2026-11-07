@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -98,6 +99,11 @@ func RegisterTasks(r *tasks.Runner, d TaskDeps) {
 func submit(w http.ResponseWriter, r *http.Request, runner *tasks.Runner, db *database.DB,
 	kind, resource string, params any, details map[string]any) {
 	task, err := runner.Submit(kind, resource, params, userID(r))
+	var busy *tasks.BusyError
+	if errors.As(err, &busy) {
+		respondError(w, http.StatusConflict, busy.Error())
+		return
+	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -108,24 +114,6 @@ func submit(w http.ResponseWriter, r *http.Request, runner *tasks.Runner, db *da
 	details["task_id"] = task.ID
 	audit(db, r, kind, resource, details)
 	respond(w, http.StatusAccepted, task)
-}
-
-// busy répond 409 si une tâche est déjà en cours sur resource
-func busy(w http.ResponseWriter, r *http.Request, runner *tasks.Runner, resource string) bool {
-	active, err := runner.Active(resource)
-	if err != nil {
-		internalError(w, r, err)
-		return true
-	}
-	if active != nil && active.Wait != nil && active.Wait.Approval {
-		respondError(w, http.StatusConflict, fmt.Sprintf("%s : tâche #%d en attente d'approbation (la décider ou la retirer d'abord)", resource, active.ID))
-		return true
-	}
-	if active != nil {
-		respondError(w, http.StatusConflict, fmt.Sprintf("%s : tâche #%d (%s) déjà en cours", resource, active.ID, active.Kind))
-		return true
-	}
-	return false
 }
 
 // ─── API ─────────────────────────────────────────────────────────────────────

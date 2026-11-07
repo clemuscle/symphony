@@ -228,11 +228,7 @@ func (d TaskDeps) notifyFinished(t database.Task) {
 	if d.Notify == nil {
 		return
 	}
-	var result struct {
-		Approval *tasks.Decision `json:"approval"`
-	}
-	_ = json.Unmarshal(t.Result, &result)
-	if result.Approval != nil && !result.Approval.Approved {
+	if d := tasks.DecisionOf(t); d != nil && !d.Approved {
 		return
 	}
 	team := teamOf(d.DB, t.Resource)

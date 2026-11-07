@@ -128,9 +128,6 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 			internalError(w, r, err)
 			return
 		}
-		if busy(w, r, runner, req.Name) {
-			return
-		}
 
 		submit(w, r, runner, db, KindCreateProject, req.Name, createParams{
 			CreateProjectRequest: req,
@@ -309,9 +306,6 @@ func DeleteProject(db *database.DB, runner *tasks.Runner, discovery *gitops.Disc
 			respondError(w, http.StatusConflict, fmt.Sprintf(
 				"projet découvert dans %s : le scan suivant le reprendrait. Retirer sa fiche du repo %s, "+
 					"ou l'exclure (catalogue.discovery.sources[].exclude), puis le retirer de Symphony", proj.DiscoveredFrom, proj.RepoPath))
-			return
-		}
-		if busy(w, r, runner, name) {
 			return
 		}
 		submit(w, r, runner, db, KindDeleteProject, name, deleteParams{

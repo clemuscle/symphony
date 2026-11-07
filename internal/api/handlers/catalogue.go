@@ -90,9 +90,6 @@ func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *dat
 
 		// Une action à la fois par service ; elle s'exécute en tâche (202)
 		resource := svcName
-		if busy(w, r, runner, resource) {
-			return
-		}
 		switch {
 		case action.WebhookURL != "":
 			submit(w, r, runner, db, KindActionWebhook, resource, actionParams{

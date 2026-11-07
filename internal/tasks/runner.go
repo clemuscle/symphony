@@ -54,7 +54,9 @@ type Runner struct {
 	hub       *Hub
 
 	defs  map[string]Definition
-	queue chan int64
+	queue *queue
+
+	submitMu sync.Mutex // une tâche active par ressource : vérifier puis créer d'un bloc
 
 	mu     sync.Mutex     // une transition d'état à la fois (worker, webhook, sondage)
 	active map[int64]bool // tâches en cours d'exécution par un worker
@@ -79,7 +81,7 @@ func NewRunner(store Store, providers *provider.Registry) *Runner {
 		providers:       providers,
 		hub:             NewHub(),
 		defs:            map[string]Definition{},
-		queue:           make(chan int64, 256),
+		queue:           newQueue(),
 		active:          map[int64]bool{},
 		PollInterval:    15 * time.Second,
 		WaitTimeout:     time.Hour,
@@ -93,8 +95,29 @@ func (r *Runner) Register(def Definition) { r.defs[def.Kind] = def }
 // Hub : abonnements aux changements de tâches (Server-Sent Events)
 func (r *Runner) Hub() *Hub { return r.hub }
 
-// Submit enregistre une tâche et la met en file ; elle s'exécute en arrière-plan
+// BusyError : une tâche est déjà en cours sur la ressource (une seule
+// opération à la fois par projet)
+type BusyError struct{ Active database.Task }
+
+func (e *BusyError) Error() string {
+	if e.Active.Wait != nil && e.Active.Wait.Approval {
+		return fmt.Sprintf("%s : tâche #%d en attente d'approbation (la décider ou la retirer d'abord)", e.Active.Resource, e.Active.ID)
+	}
+	return fmt.Sprintf("%s : tâche #%d (%s) déjà en cours", e.Active.Resource, e.Active.ID, e.Active.Kind)
+}
+
+// Submit enregistre une tâche et la met en file ; elle s'exécute en
+// arrière-plan. *BusyError si une tâche est déjà en cours sur resource.
 func (r *Runner) Submit(kind, resource string, params any, user string) (*database.Task, error) {
+	r.submitMu.Lock()
+	defer r.submitMu.Unlock()
+	active, err := r.Active(resource)
+	if err != nil {
+		return nil, err
+	}
+	if active != nil {
+		return nil, &BusyError{Active: *active}
+	}
 	def, ok := r.defs[kind]
 	if !ok {
 		return nil, fmt.Errorf("type de tâche inconnu: %s", kind)
@@ -159,21 +182,60 @@ func (r *Runner) StartWorkers(ctx context.Context, workers int) {
 	}
 }
 
-func (r *Runner) enqueue(id int64) {
-	select {
-	case r.queue <- id:
-	default:
-		go func() { r.queue <- id }() // file pleine : ne pas bloquer l'appelant
-	}
-}
+func (r *Runner) enqueue(id int64) { r.queue.push(id) }
 
 func (r *Runner) worker(ctx context.Context) {
 	for {
+		id, ok := r.queue.pop(ctx)
+		if !ok {
+			return
+		}
+		r.execute(ctx, id)
+	}
+}
+
+// queue : file des tâches à exécuter, sans limite (l'appelant ne bloque
+// jamais), partagée par les workers
+type queue struct {
+	mu    sync.Mutex
+	ids   []int64
+	ready chan struct{} // un jeton : la file n'est peut-être pas vide
+}
+
+func newQueue() *queue { return &queue{ready: make(chan struct{}, 1)} }
+
+func (q *queue) push(id int64) {
+	q.mu.Lock()
+	q.ids = append(q.ids, id)
+	q.mu.Unlock()
+	q.signal()
+}
+
+func (q *queue) signal() {
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (q *queue) pop(ctx context.Context) (int64, bool) {
+	for {
+		q.mu.Lock()
+		if len(q.ids) > 0 {
+			id := q.ids[0]
+			q.ids = q.ids[1:]
+			more := len(q.ids) > 0
+			q.mu.Unlock()
+			if more {
+				q.signal() // un autre worker prend la suivante
+			}
+			return id, true
+		}
+		q.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return
-		case id := <-r.queue:
-			r.execute(ctx, id)
+			return 0, false
+		case <-q.ready:
 		}
 	}
 }
@@ -261,7 +323,9 @@ func runStep(ctx context.Context, s Step, x *Exec) (err error) {
 // tâche est seul à la modifier ; une tâche en attente n'est modifiée que sous r.mu.
 func (r *Runner) save(t *database.Task) {
 	if err := r.store.UpdateTask(t); err != nil {
+		// Les abonnés ne voient pas un état que la base n'a pas
 		slog.Error("enregistrement de la tâche", "id", t.ID, "error", err)
+		return
 	}
 	r.hub.Publish(*t)
 }
@@ -446,15 +510,14 @@ func (r *Runner) Decide(id int64, d Decision) (*database.Task, error) {
 		r.mu.Unlock()
 		return nil, ErrNotAwaitingApproval
 	}
-	result := map[string]json.RawMessage{}
-	if len(t.Result) > 0 {
-		if err := json.Unmarshal(t.Result, &result); err != nil {
-			r.mu.Unlock()
-			return nil, fmt.Errorf("résultats de la tâche illisibles: %w", err)
-		}
+	result, err := decodeResults(t.Result)
+	if err == nil {
+		err = result.set(t, ResultApproval, d)
 	}
-	result["approval"], _ = json.Marshal(d)
-	t.Result, _ = json.Marshal(result)
+	if err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
 	if !d.Approved {
 		reason := "refusé par " + d.By
 		if d.Comment != "" {
@@ -500,18 +563,60 @@ func (r *Runner) findPipeline(w *database.TaskWait) (*provider.Pipeline, error) 
 type Exec struct {
 	r      *Runner
 	t      *database.Task
-	result map[string]json.RawMessage
+	result results
 	wait   *database.TaskWait
 }
 
 func newExec(r *Runner, t *database.Task) (*Exec, error) {
-	result := map[string]json.RawMessage{}
-	if len(t.Result) > 0 {
-		if err := json.Unmarshal(t.Result, &result); err != nil {
+	result, err := decodeResults(t.Result)
+	if err != nil {
+		return nil, err
+	}
+	return &Exec{r: r, t: t, result: result}, nil
+}
+
+// results : les résultats d'une tâche, par clé (Task.Result décodé)
+type results map[string]json.RawMessage
+
+func decodeResults(raw json.RawMessage) (results, error) {
+	r := results{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, fmt.Errorf("résultats de la tâche illisibles: %w", err)
 		}
 	}
-	return &Exec{r: r, t: t, result: result}, nil
+	return r, nil
+}
+
+// set enregistre v sous key et réécrit t.Result
+func (r results) set(t *database.Task, key string, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("résultat %s de la tâche : %w", key, err)
+	}
+	r[key] = raw
+	all, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("résultats de la tâche : %w", err)
+	}
+	t.Result = all
+	return nil
+}
+
+// ResultApproval : résultat où Decide enregistre la décision d'un lead
+const ResultApproval = "approval"
+
+// DecisionOf : la décision prise sur la tâche, nil sans décision
+func DecisionOf(t database.Task) *Decision {
+	r, err := decodeResults(t.Result)
+	if err != nil {
+		return nil
+	}
+	var d Decision
+	if raw, ok := r[ResultApproval]; !ok || json.Unmarshal(raw, &d) != nil {
+		return nil
+	}
+	return &d
 }
 
 // Task : copie de la tâche (id, ressource, auteur…)
@@ -528,20 +633,24 @@ func (x *Exec) Params(v any) error {
 // Get lit un résultat enregistré par une étape (ou avant un redémarrage)
 func (x *Exec) Get(key string, v any) bool {
 	raw, ok := x.result[key]
-	return ok && json.Unmarshal(raw, v) == nil
+	if !ok {
+		return false
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		slog.Error("résultat de tâche illisible", "id", x.t.ID, "key", key, "error", err)
+		return false
+	}
+	return true
 }
 
 // Set enregistre un résultat tout de suite : si Symphony s'arrête ensuite,
 // l'étape rejouée le retrouve avec Get et ne refait pas ce qui est fait.
 // Les résultats sont renvoyés par l'API : pas de secret.
 func (x *Exec) Set(key string, v any) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		slog.Error("résultat de tâche", "key", key, "error", err)
+	if err := x.result.set(x.t, key, v); err != nil {
+		slog.Error("résultat de tâche", "id", x.t.ID, "key", key, "error", err)
 		return
 	}
-	x.result[key] = raw
-	x.t.Result, _ = json.Marshal(x.result)
 	x.r.mu.Lock()
 	x.r.save(x.t)
 	x.r.mu.Unlock()

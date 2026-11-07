@@ -111,9 +111,6 @@ func Deploy(providers *provider.Registry, db *database.DB, stacks *gitops.StackL
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if busy(w, r, runner, req.ProjectName) {
-			return
-		}
 
 		submit(w, r, runner, db, KindDeploy, req.ProjectName, deployParams{
 			ProjectName: req.ProjectName,

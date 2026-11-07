@@ -511,3 +511,40 @@ func TestHubAbonneLentDeconnecte(t *testing.T) {
 	}
 	unsubscribe() // sans effet (déjà retiré), ne doit pas paniquer
 }
+
+// Une seule tâche active par ressource, même quand les demandes arrivent en
+// même temps
+func TestSubmitExclusive(t *testing.T) {
+	store := newMemStore()
+	r, _ := newTestRunner(store)
+	r.Register(Definition{Kind: "k", Steps: []Step{{Label: "x", Run: func(context.Context, *Exec) error { return nil }}}})
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	accepted, busy := 0, 0
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := r.Submit("k", "api", nil, "bob")
+			var b *BusyError
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				accepted++
+			case errors.As(err, &b) && b.Active.Resource == "api":
+				busy++
+			default:
+				t.Errorf("Submit : %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if accepted != 1 || busy != 19 {
+		t.Errorf("acceptées %d, refusées %d", accepted, busy)
+	}
+	if _, err := r.Submit("k", "autre", nil, "bob"); err != nil {
+		t.Errorf("autre ressource : %v", err)
+	}
+}

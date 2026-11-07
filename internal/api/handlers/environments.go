@@ -156,9 +156,6 @@ func Promote(providers *provider.Registry, db *database.DB, stacks *gitops.Stack
 			return
 		}
 		toRT, _ := environmentRuntime(envs, stacks, proj, to.Name)
-		if busy(w, r, runner, proj.Name) {
-			return
-		}
 		approval := needsApproval(r, to, proj)
 		submit(w, r, runner, db, KindDeploy, proj.Name, deployParams{
 			ProjectName:  proj.Name,
@@ -296,9 +293,6 @@ func Rollback(providers *provider.Registry, db *database.DB, stacks *gitops.Stac
 			return
 		case target.Tag == "" || target.Tag == "latest":
 			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d est un tag mobile (%s) : elle ne désigne pas une version", target.ID, orLatest(target.Tag)))
-			return
-		}
-		if busy(w, r, runner, proj.Name) {
 			return
 		}
 		approval := needsApproval(r, env, proj)

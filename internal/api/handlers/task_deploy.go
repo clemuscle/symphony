@@ -64,7 +64,7 @@ func (d TaskDeps) awaitApproval(_ context.Context, x *tasks.Exec) error {
 		})
 	}
 	var decision tasks.Decision
-	if p.Approval && !x.Get("approval", &decision) {
+	if p.Approval && !x.Get(tasks.ResultApproval, &decision) {
 		x.WaitApproval()
 	}
 	return nil
@@ -121,7 +121,7 @@ func (d TaskDeps) deploy(_ context.Context, x *tasks.Exec) error {
 	}
 	deployment.Provider = rt.ID()
 	var decision tasks.Decision
-	x.Get("approval", &decision)
+	x.Get(tasks.ResultApproval, &decision)
 	release := &database.Deployment{
 		ProjectName:  p.ProjectName,
 		Environment:  p.Environment,
