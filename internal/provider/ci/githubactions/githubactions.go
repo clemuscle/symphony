@@ -1,10 +1,8 @@
 package githubactions
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,27 +10,22 @@ import (
 	"time"
 
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/provider/forge"
 )
 
 type Provider struct {
-	id     string
-	token  string
-	apiURL string
-	client *http.Client
+	id    string
+	token string
+	api   *forge.Client
 }
 
 func New(id, token string) *Provider {
-	return &Provider{
-		id:     id,
-		token:  token,
-		apiURL: "https://api.github.com",
-		client: &http.Client{Timeout: 15 * time.Second},
-	}
+	return &Provider{id: id, token: token, api: forge.GitHub(forge.GitHubAPI, token)}
 }
 
 // WithAPIURL : autre API GitHub (tests, GitHub Enterprise)
 func (p *Provider) WithAPIURL(u string) *Provider {
-	p.apiURL = strings.TrimRight(u, "/")
+	p.api = forge.GitHub(u, p.token)
 	return p
 }
 
@@ -46,32 +39,6 @@ const workflowFile = "ci.yml"
 func (p *Provider) ConfigFile() string { return ".github/workflows/" + workflowFile }
 
 func (p *Provider) PipelinesURL(repoWebURL string) string { return repoWebURL + "/actions" }
-
-func (p *Provider) api(method, path string, body any) ([]byte, int, error) {
-	var buf io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		buf = bytes.NewReader(b)
-	}
-	req, err := http.NewRequest(method, p.apiURL+path, buf)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("github api: %w", err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	return data, resp.StatusCode, nil
-}
 
 // run : un workflow run de l'API GitHub
 type run struct {
@@ -156,9 +123,9 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 	before := time.Now()
 	// return_run_details : l'API renvoie alors l'id du run (200) ; une API
 	// plus ancienne qui ne le connaît pas répond 204 ou le refuse (422)
-	data, status, err := p.api("POST", path, map[string]any{"ref": ref, "inputs": inputs, "return_run_details": true})
+	data, status, err := p.api.Do("POST", path, map[string]any{"ref": ref, "inputs": inputs, "return_run_details": true})
 	if err == nil && status == http.StatusUnprocessableEntity && strings.Contains(string(data), "return_run_details") {
-		data, status, err = p.api("POST", path, map[string]any{"ref": ref, "inputs": inputs})
+		data, status, err = p.api.Do("POST", path, map[string]any{"ref": ref, "inputs": inputs})
 	}
 	if err != nil {
 		return nil, err
@@ -207,7 +174,7 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 }
 
 func (p *Provider) runs(owner, repo, query string) ([]run, error) {
-	data, status, err := p.api("GET", fmt.Sprintf("/repos/%s/%s/actions/runs?%s", owner, repo, query), nil)
+	data, status, err := p.api.Do("GET", fmt.Sprintf("/repos/%s/%s/actions/runs?%s", owner, repo, query), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +198,7 @@ func (p *Provider) GetPipeline(repoPath, pipelineID string) (*provider.Pipeline,
 	if err != nil {
 		return nil, err
 	}
-	data, status, err := p.api("GET", fmt.Sprintf("/repos/%s/%s/actions/runs/%s", owner, repo, url.PathEscape(pipelineID)), nil)
+	data, status, err := p.api.Do("GET", fmt.Sprintf("/repos/%s/%s/actions/runs/%s", owner, repo, url.PathEscape(pipelineID)), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -269,18 +236,10 @@ func (p *Provider) ListPipelines(repoPath string, limit int) ([]provider.Pipelin
 	return pipelines, nil
 }
 
-// Check : l'utilisateur du jeton (GET /user)
 func (p *Provider) Check() (string, error) {
-	data, status, err := p.api("GET", "/user", nil)
+	user, err := p.api.User()
 	if err != nil {
 		return "", err
 	}
-	if err := provider.CheckStatus("github", status, data); err != nil {
-		return "", err
-	}
-	var u struct {
-		Login string `json:"login"`
-	}
-	json.Unmarshal(data, &u)
-	return "connecté en tant que " + u.Login, nil
+	return "connecté en tant que " + user, nil
 }

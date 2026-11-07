@@ -1,71 +1,39 @@
 package github
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/provider/forge"
 )
 
 type Provider struct {
-	id     string
-	token  string
-	org    string
-	apiURL string
-	client *http.Client
+	id    string
+	token string
+	org   string
+	api   *forge.Client
 }
 
 func New(id, token, org string) *Provider {
-	return &Provider{
-		id:     id,
-		token:  token,
-		org:    org,
-		apiURL: "https://api.github.com",
-		client: &http.Client{Timeout: 15 * time.Second},
-	}
+	return &Provider{id: id, token: token, org: org, api: forge.GitHub(forge.GitHubAPI, token)}
 }
 
 // WithAPIURL : autre API GitHub (tests, GitHub Enterprise)
 func (p *Provider) WithAPIURL(u string) *Provider {
-	p.apiURL = strings.TrimRight(u, "/")
+	p.api = forge.GitHub(u, p.token)
 	return p
 }
 
 func (p *Provider) ID() string { return p.id }
 
 func (p *Provider) Platform() string { return "github" }
-
-func (p *Provider) api(method, path string, body any) ([]byte, int, error) {
-	var buf io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		buf = bytes.NewReader(b)
-	}
-	req, err := http.NewRequest(method, p.apiURL+path, buf)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.token)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("github api: %w", err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	return data, resp.StatusCode, nil
-}
 
 // CreateRepo crée le repo dans l'organisation (Namespace, sinon org), ou
 // dans le compte du jeton. Il est initialisé (README) : l'API Git, qui
@@ -88,7 +56,7 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 		apiPath = "/orgs/" + owner + "/repos"
 	}
 
-	data, status, err := p.api("POST", apiPath, payload)
+	data, status, err := p.api.Do("POST", apiPath, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +92,7 @@ func (p *Provider) PushFile(repoPath, branch, filePath, content, commitMsg strin
 
 	// Vérifier si le fichier existe pour récupérer le SHA
 	var sha string
-	existing, status, _ := p.api("GET",
+	existing, status, _ := p.api.Do("GET",
 		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), nil)
 	if status == 200 {
 		var f struct {
@@ -145,7 +113,7 @@ func (p *Provider) PushFile(repoPath, branch, filePath, content, commitMsg strin
 		payload["sha"] = sha
 	}
 
-	_, status, err := p.api("PUT",
+	_, status, err := p.api.Do("PUT",
 		fmt.Sprintf("/repos/%s/contents/%s", repoPath, filePath), payload)
 	if err != nil {
 		return err
@@ -212,7 +180,7 @@ func (p *Provider) PushFiles(repoPath, branch string, files map[string]string, c
 
 // git appelle l'API Git du repo et décode la réponse dans v si le statut est want
 func (p *Provider) git(method, repoPath, path string, body any, want int, v any) error {
-	data, status, err := p.api(method, "/repos/"+repoPath+path, body)
+	data, status, err := p.api.Do(method, "/repos/"+repoPath+path, body)
 	if err != nil {
 		return err
 	}
@@ -228,112 +196,75 @@ func (p *Provider) git(method, repoPath, path string, body any, want int, v any)
 	return nil
 }
 
-func (p *Provider) ListRepos() ([]provider.Repo, error) {
-	var apiPath string
-	if p.org != "" {
-		apiPath = "/orgs/" + p.org + "/repos?per_page=100&type=all"
-	} else {
-		apiPath = "/user/repos?per_page=100&type=all"
-	}
+// githubRepo : un repo dans les listes de l'API
+type githubRepo struct {
+	FullName      string `json:"full_name"`
+	Name          string `json:"name"`
+	HTMLURL       string `json:"html_url"`
+	CloneURL      string `json:"clone_url"`
+	DefaultBranch string `json:"default_branch"`
+	Archived      bool   `json:"archived"`
+	Fork          bool   `json:"fork"`
+}
 
-	data, status, err := p.api("GET", apiPath, nil)
+func (g githubRepo) repo() provider.Repo {
+	return provider.Repo{
+		ID:            g.FullName,
+		Name:          g.Name,
+		Path:          g.FullName,
+		WebURL:        g.HTMLURL,
+		HTTPCloneURL:  g.CloneURL,
+		DefaultBranch: g.DefaultBranch,
+	}
+}
+
+func (p *Provider) ListRepos() ([]provider.Repo, error) {
+	list := "/user/repos?type=all"
+	if p.org != "" {
+		list = "/orgs/" + p.org + "/repos?type=all"
+	}
+	items, err := forge.List[githubRepo](p.api, "repos", list)
 	if err != nil {
 		return nil, err
 	}
-	if status != 200 {
-		return nil, fmt.Errorf("listRepos: status %d — %s", status, string(data))
+	repos := make([]provider.Repo, len(items))
+	for i, r := range items {
+		repos[i] = r.repo()
 	}
-
-	var repos []struct {
-		FullName      string `json:"full_name"`
-		Name          string `json:"name"`
-		HTMLURL       string `json:"html_url"`
-		CloneURL      string `json:"clone_url"`
-		DefaultBranch string `json:"default_branch"`
-	}
-	if err := json.Unmarshal(data, &repos); err != nil {
-		return nil, fmt.Errorf("github listRepos : réponse illisible: %w", err)
-	}
-
-	out := make([]provider.Repo, len(repos))
-	for i, r := range repos {
-		out[i] = provider.Repo{
-			ID:            r.FullName,
-			Name:          r.Name,
-			Path:          r.FullName,
-			WebURL:        r.HTMLURL,
-			HTTPCloneURL:  r.CloneURL,
-			DefaultBranch: r.DefaultBranch,
-		}
-	}
-	return out, nil
+	return repos, nil
 }
 
 // ListGroupRepos : les repos d'une organisation ; un compte personnel est
 // aussi accepté (ses repos privés si c'est celui du jeton)
 func (p *Provider) ListGroupRepos(owner string) ([]provider.Repo, error) {
 	list := "/orgs/" + owner + "/repos?type=all"
-	if _, status, err := p.api("GET", "/orgs/"+owner, nil); err != nil {
+	if _, status, err := p.api.Do("GET", "/orgs/"+owner, nil); err != nil {
 		return nil, err
 	} else if status == 404 {
-		var me struct {
-			Login string `json:"login"`
-		}
-		data, status, err := p.api("GET", "/user", nil)
-		if err != nil {
-			return nil, err
-		}
-		if status == 200 && json.Unmarshal(data, &me) == nil && strings.EqualFold(me.Login, owner) {
+		me, err := p.api.User()
+		switch {
+		case err == nil && strings.EqualFold(me, owner):
 			list = "/user/repos?affiliation=owner"
-		} else {
+		default:
 			list = "/users/" + owner + "/repos?type=owner"
 		}
 	}
-	var repos []provider.Repo
-	for page := 1; ; page++ {
-		data, status, err := p.api("GET", fmt.Sprintf("%s&per_page=100&page=%d", list, page), nil)
-		if err != nil {
-			return nil, err
-		}
-		if status == 404 {
-			return nil, fmt.Errorf("organisation ou compte github %s : %w", owner, provider.ErrNotFound)
-		}
-		if status != 200 {
-			return nil, fmt.Errorf("repos de %s : status %d — %s", owner, status, string(data))
-		}
-		var items []struct {
-			FullName      string `json:"full_name"`
-			Name          string `json:"name"`
-			HTMLURL       string `json:"html_url"`
-			CloneURL      string `json:"clone_url"`
-			DefaultBranch string `json:"default_branch"`
-			Archived      bool   `json:"archived"`
-			Fork          bool   `json:"fork"`
-		}
-		if err := json.Unmarshal(data, &items); err != nil {
-			return nil, fmt.Errorf("repos de %s : réponse illisible: %w", owner, err)
-		}
-		for _, r := range items {
-			if r.Archived || r.Fork {
-				continue
-			}
-			repos = append(repos, provider.Repo{
-				ID:            r.FullName,
-				Name:          r.Name,
-				Path:          r.FullName,
-				WebURL:        r.HTMLURL,
-				HTTPCloneURL:  r.CloneURL,
-				DefaultBranch: r.DefaultBranch,
-			})
-		}
-		if len(items) < 100 {
-			return repos, nil
-		}
+	items, err := forge.List[githubRepo](p.api, "repos de "+owner, list)
+	if err != nil {
+		return nil, err
 	}
+	var repos []provider.Repo
+	for _, r := range items {
+		if r.Archived || r.Fork {
+			continue
+		}
+		repos = append(repos, r.repo())
+	}
+	return repos, nil
 }
 
 func (p *Provider) GetFileContent(repoPath, branch, filePath string) (string, error) {
-	data, status, err := p.api("GET",
+	data, status, err := p.api.Do("GET",
 		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), nil)
 	if err != nil {
 		return "", err
@@ -365,7 +296,7 @@ func (p *Provider) GetFileContent(repoPath, branch, filePath string) (string, er
 }
 
 func (p *Provider) ListFiles(repoPath, branch, dirPath string) ([]string, error) {
-	data, status, err := p.api("GET",
+	data, status, err := p.api.Do("GET",
 		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, dirPath, branch), nil)
 	if err != nil {
 		return nil, err
@@ -405,7 +336,7 @@ func (p *Provider) ListFiles(repoPath, branch, dirPath string) ([]string, error)
 
 func (p *Provider) DeleteFile(repoPath, branch, filePath, commitMsg string) error {
 	// L'API contents exige le SHA du fichier à supprimer
-	existing, status, err := p.api("GET",
+	existing, status, err := p.api.Do("GET",
 		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), nil)
 	if err != nil {
 		return err
@@ -423,7 +354,7 @@ func (p *Provider) DeleteFile(repoPath, branch, filePath, commitMsg string) erro
 		return fmt.Errorf("github deleteFile : réponse illisible: %w", err)
 	}
 
-	_, status, err = p.api("DELETE", fmt.Sprintf("/repos/%s/contents/%s", repoPath, filePath),
+	_, status, err = p.api.Do("DELETE", fmt.Sprintf("/repos/%s/contents/%s", repoPath, filePath),
 		map[string]any{"message": commitMsg, "sha": f.SHA, "branch": branch})
 	if err != nil {
 		return err
@@ -467,7 +398,7 @@ func (p *Provider) EnsureWebhook(repoPath, hookURL, secret string) error {
 
 // DeleteRepo nécessite un token avec le scope delete_repo
 func (p *Provider) DeleteRepo(repoPath string) error {
-	data, status, err := p.api("DELETE", "/repos/"+repoPath, nil)
+	data, status, err := p.api.Do("DELETE", "/repos/"+repoPath, nil)
 	if err != nil {
 		return err
 	}
@@ -481,18 +412,10 @@ func (p *Provider) DeleteRepo(repoPath string) error {
 	}
 }
 
-// Check : l'utilisateur du jeton (GET /user)
 func (p *Provider) Check() (string, error) {
-	data, status, err := p.api("GET", "/user", nil)
+	user, err := p.api.User()
 	if err != nil {
 		return "", err
 	}
-	if err := provider.CheckStatus("github", status, data); err != nil {
-		return "", err
-	}
-	var u struct {
-		Login string `json:"login"`
-	}
-	json.Unmarshal(data, &u)
-	return "connecté en tant que " + u.Login, nil
+	return "connecté en tant que " + user, nil
 }

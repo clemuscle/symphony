@@ -1,32 +1,24 @@
 package gitlabci
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/provider/forge"
 )
 
 type Provider struct {
 	id      string
 	baseURL string
-	token   string
-	client  *http.Client
+	api     *forge.Client
 }
 
 func New(id, baseURL, token string) *Provider {
-	return &Provider{
-		id:      id,
-		baseURL: strings.TrimRight(baseURL, "/"),
-		token:   token,
-		client:  &http.Client{Timeout: 15 * time.Second},
-	}
+	return &Provider{id: id, baseURL: strings.TrimRight(baseURL, "/"), api: forge.GitLab(baseURL, token)}
 }
 
 func (p *Provider) ID() string { return p.id }
@@ -37,28 +29,6 @@ func (p *Provider) ConfigFile() string { return ".gitlab-ci.yml" }
 
 func (p *Provider) PipelinesURL(repoWebURL string) string { return repoWebURL + "/-/pipelines" }
 
-func (p *Provider) api(method, path string, body any) ([]byte, int, error) {
-	var buf io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		buf = bytes.NewReader(b)
-	}
-	req, err := http.NewRequest(method, p.baseURL+"/api/v4"+path, buf)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("PRIVATE-TOKEN", p.token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	return data, resp.StatusCode, nil
-}
-
 func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string) (*provider.Pipeline, error) {
 	encoded := url.PathEscape(repoPath)
 
@@ -67,7 +37,7 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 		variables = append(variables, map[string]string{"key": k, "value": v})
 	}
 
-	data, status, err := p.api("POST",
+	data, status, err := p.api.Do("POST",
 		fmt.Sprintf("/projects/%s/pipeline", encoded),
 		map[string]any{"ref": ref, "variables": variables})
 	if err != nil {
@@ -97,16 +67,6 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 }
 
 func (p *Provider) GetPipeline(repoPath, pipelineID string) (*provider.Pipeline, error) {
-	encoded := url.PathEscape(repoPath)
-	data, status, err := p.api("GET",
-		fmt.Sprintf("/projects/%s/pipelines/%s", encoded, pipelineID), nil)
-	if err != nil {
-		return nil, err
-	}
-	if status != 200 {
-		return nil, fmt.Errorf("getPipeline: status %d", status)
-	}
-
 	var result struct {
 		ID         int        `json:"id"`
 		Status     string     `json:"status"`
@@ -115,8 +75,9 @@ func (p *Provider) GetPipeline(repoPath, pipelineID string) (*provider.Pipeline,
 		CreatedAt  time.Time  `json:"created_at"`
 		FinishedAt *time.Time `json:"finished_at"`
 	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, fmt.Errorf("gitlab getPipeline : réponse illisible: %w", err)
+	if err := p.api.Get("pipeline "+pipelineID+" de "+repoPath,
+		fmt.Sprintf("/projects/%s/pipelines/%s", url.PathEscape(repoPath), url.PathEscape(pipelineID)), &result); err != nil {
+		return nil, err
 	}
 
 	return &provider.Pipeline{
@@ -134,7 +95,7 @@ func (p *Provider) ListPipelines(repoPath string, limit int) ([]provider.Pipelin
 		limit = 20
 	}
 	encoded := url.PathEscape(repoPath)
-	data, _, err := p.api("GET",
+	data, _, err := p.api.Do("GET",
 		fmt.Sprintf("/projects/%s/pipelines?per_page=%d&order_by=id&sort=desc", encoded, limit), nil)
 	if err != nil {
 		return nil, err
@@ -164,18 +125,10 @@ func (p *Provider) ListPipelines(repoPath string, limit int) ([]provider.Pipelin
 	return pipelines, nil
 }
 
-// Check : l'utilisateur du jeton (GET /user)
 func (p *Provider) Check() (string, error) {
-	data, status, err := p.api("GET", "/user", nil)
+	user, err := p.api.User()
 	if err != nil {
-		return "", fmt.Errorf("gitlab %s : %w", p.baseURL, err)
-	}
-	if err := provider.CheckStatus("gitlab "+p.baseURL, status, data); err != nil {
 		return "", err
 	}
-	var u struct {
-		Username string `json:"username"`
-	}
-	json.Unmarshal(data, &u)
-	return fmt.Sprintf("connecté en tant que %s sur %s", u.Username, p.baseURL), nil
+	return fmt.Sprintf("connecté en tant que %s sur %s", user, p.baseURL), nil
 }
