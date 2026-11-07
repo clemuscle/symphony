@@ -70,7 +70,7 @@ webhooks:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := providers.ListSecrets(); strings.Join(got, ",") != "env,vault" {
+	if got := providers.List("secrets"); strings.Join(got, ",") != "env,vault" {
 		t.Errorf("secrets = %v", got)
 	}
 	if resolved.Providers.SCM[0].Config["token"] != "glpat-vault" {

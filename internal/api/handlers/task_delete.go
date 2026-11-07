@@ -38,7 +38,7 @@ func (d TaskDeps) deleteDeployments(ctx context.Context, x *tasks.Exec) error {
 		return err
 	}
 	var runtimes []provider.RuntimeProvider
-	for _, id := range d.Providers.ListRuntimes() {
+	for _, id := range d.Providers.List(provider.KindRuntime) {
 		rt, err := d.Providers.Runtime(id)
 		if err != nil {
 			return err

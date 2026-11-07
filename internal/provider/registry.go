@@ -6,43 +6,54 @@ import (
 	"sync"
 )
 
-// Registry contient les providers par id. Son contenu peut être remplacé d'un
-// bloc (Replace) au rechargement de la configuration : les handlers gardent le
-// même *Registry et voient soit l'ancien jeu de providers, soit le nouveau.
-type Registry struct {
-	mu  sync.RWMutex
-	set *providerSet
+// Sections de providers, dans l'ordre de construction : les secrets d'abord
+// (les autres définitions les citent), le SCM avant les runtimes (argocd
+// écrit dans son repo de déploiement avec un SCM)
+const (
+	KindSecrets       = "secrets"
+	KindSCM           = "scm"
+	KindCI            = "ci"
+	KindRegistry      = "registry"
+	KindRuntime       = "runtime"
+	KindIdentity      = "identity"
+	KindNotifications = "notifications"
+	KindObservability = "observability"
+)
+
+var Kinds = []string{KindSecrets, KindSCM, KindCI, KindRegistry, KindRuntime, KindIdentity, KindNotifications, KindObservability}
+
+// withDefault : sections qui ont un provider par défaut (les autres sont
+// toujours désignés par leur id : canaux d'une équipe, outils d'un runtime)
+var withDefault = map[string]bool{
+	KindSecrets: true, KindSCM: true, KindCI: true, KindRegistry: true, KindRuntime: true, KindIdentity: true,
 }
 
-type providerSet struct {
-	scm      map[string]SCMProvider
-	ci       map[string]CIProvider
-	registry map[string]RegistryProvider
-	runtime  map[string]RuntimeProvider
-	secrets  map[string]SecretsProvider
-	identity map[string]IdentityProvider
-	notify   map[string]NotificationProvider
-	observe  map[string]ObservabilityProvider
+// checkable : ce que toutes les interfaces de providers ont en commun
+type checkable interface {
+	ID() string
+	Check() (string, error)
+}
 
-	defaultSCM      string
-	defaultCI       string
-	defaultRegistry string
-	defaultRuntime  string
-	defaultSecrets  string
-	defaultIdentity string
+// Registry contient les providers par section et par id. Son contenu peut
+// être remplacé d'un bloc (Replace) au rechargement de la configuration : les
+// handlers gardent le même *Registry et voient soit l'ancien jeu de
+// providers, soit le nouveau.
+type Registry struct {
+	mu  sync.RWMutex
+	set map[string]*section
+}
+
+type section struct {
+	items map[string]checkable
+	def   string
 }
 
 func NewRegistry() *Registry {
-	return &Registry{set: &providerSet{
-		scm:      make(map[string]SCMProvider),
-		ci:       make(map[string]CIProvider),
-		registry: make(map[string]RegistryProvider),
-		runtime:  make(map[string]RuntimeProvider),
-		secrets:  make(map[string]SecretsProvider),
-		identity: make(map[string]IdentityProvider),
-		notify:   make(map[string]NotificationProvider),
-		observe:  make(map[string]ObservabilityProvider),
-	}}
+	set := make(map[string]*section, len(Kinds))
+	for _, k := range Kinds {
+		set[k] = &section{items: map[string]checkable{}}
+	}
+	return &Registry{set: set}
 }
 
 // Replace remplace tous les providers par ceux de next, qui ne doit plus être
@@ -57,159 +68,115 @@ func (r *Registry) Replace(next *Registry) {
 	r.mu.Unlock()
 }
 
-func (r *Registry) RegisterSCM(p SCMProvider, isDefault bool) {
+// register ajoute p à la section kind ; le premier d'une section qui a un
+// défaut l'est tant qu'aucun autre n'est désigné
+func (r *Registry) register(kind string, p checkable, isDefault bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.set.scm[p.ID()] = p
-	if isDefault || len(r.set.scm) == 1 {
-		r.set.defaultSCM = p.ID()
+	s := r.set[kind]
+	s.items[p.ID()] = p
+	if withDefault[kind] && (isDefault || len(s.items) == 1) {
+		s.def = p.ID()
 	}
 }
 
-func (r *Registry) RegisterCI(p CIProvider, isDefault bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.set.ci[p.ID()] = p
-	if isDefault || len(r.set.ci) == 1 {
-		r.set.defaultCI = p.ID()
-	}
-}
-
+func (r *Registry) RegisterSCM(p SCMProvider, isDefault bool) { r.register(KindSCM, p, isDefault) }
+func (r *Registry) RegisterCI(p CIProvider, isDefault bool)   { r.register(KindCI, p, isDefault) }
 func (r *Registry) RegisterRegistry(p RegistryProvider, isDefault bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.set.registry[p.ID()] = p
-	if isDefault || len(r.set.registry) == 1 {
-		r.set.defaultRegistry = p.ID()
-	}
+	r.register(KindRegistry, p, isDefault)
 }
-
 func (r *Registry) RegisterRuntime(p RuntimeProvider, isDefault bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.set.runtime[p.ID()] = p
-	if isDefault || len(r.set.runtime) == 1 {
-		r.set.defaultRuntime = p.ID()
-	}
+	r.register(KindRuntime, p, isDefault)
 }
-
 func (r *Registry) RegisterSecrets(p SecretsProvider, isDefault bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.set.secrets[p.ID()] = p
-	if isDefault || len(r.set.secrets) == 1 {
-		r.set.defaultSecrets = p.ID()
-	}
+	r.register(KindSecrets, p, isDefault)
 }
-
 func (r *Registry) RegisterIdentity(p IdentityProvider, isDefault bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.set.identity[p.ID()] = p
-	if isDefault || len(r.set.identity) == 1 {
-		r.set.defaultIdentity = p.ID()
-	}
+	r.register(KindIdentity, p, isDefault)
 }
-
-// RegisterNotifications : pas de canal par défaut, chaque équipe désigne les
-// siens (section notifications de la configuration)
 func (r *Registry) RegisterNotifications(p NotificationProvider) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.set.notify[p.ID()] = p
+	r.register(KindNotifications, p, false)
 }
-
-// RegisterObservability : pas de provider par défaut, chaque runtime désigne
-// les siens (clés metrics et logs)
 func (r *Registry) RegisterObservability(p ObservabilityProvider) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.set.observe[p.ID()] = p
+	r.register(KindObservability, p, false)
 }
 
-func (r *Registry) current() *providerSet {
+func (r *Registry) current() map[string]*section {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.set
 }
 
-// lookup renvoie le provider id, ou le provider par défaut si id est vide
-func lookup[P any](kind string, m map[string]P, id, defaultID string) (P, error) {
+// find : le provider id de la section kind, ou celui par défaut si id est vide
+func (r *Registry) find(kind, id string) (checkable, error) {
+	s := r.current()[kind]
 	if id == "" {
-		id = defaultID
+		id = s.def
 	}
-	p, ok := m[id]
+	p, ok := s.items[id]
 	if !ok {
-		var zero P
-		return zero, fmt.Errorf("%s provider %q not found", kind, id)
+		return nil, fmt.Errorf("%s provider %q not found", kind, id)
 	}
 	return p, nil
 }
 
-func (r *Registry) SCM(id string) (SCMProvider, error) {
-	s := r.current()
-	return lookup("scm", s.scm, id, s.defaultSCM)
+func get[P any](r *Registry, kind, id string) (P, error) {
+	p, err := r.find(kind, id)
+	if err != nil {
+		var zero P
+		return zero, err
+	}
+	return p.(P), nil
 }
 
-func (r *Registry) CI(id string) (CIProvider, error) {
-	s := r.current()
-	return lookup("ci", s.ci, id, s.defaultCI)
-}
-
+func (r *Registry) SCM(id string) (SCMProvider, error) { return get[SCMProvider](r, KindSCM, id) }
+func (r *Registry) CI(id string) (CIProvider, error)   { return get[CIProvider](r, KindCI, id) }
 func (r *Registry) GetRegistry(id string) (RegistryProvider, error) {
-	s := r.current()
-	return lookup("registry", s.registry, id, s.defaultRegistry)
+	return get[RegistryProvider](r, KindRegistry, id)
 }
-
 func (r *Registry) Runtime(id string) (RuntimeProvider, error) {
-	s := r.current()
-	return lookup("runtime", s.runtime, id, s.defaultRuntime)
+	return get[RuntimeProvider](r, KindRuntime, id)
 }
-
 func (r *Registry) Secrets(id string) (SecretsProvider, error) {
-	s := r.current()
-	return lookup("secrets", s.secrets, id, s.defaultSecrets)
+	return get[SecretsProvider](r, KindSecrets, id)
 }
-
 func (r *Registry) Identity(id string) (IdentityProvider, error) {
-	s := r.current()
-	return lookup("identity", s.identity, id, s.defaultIdentity)
+	return get[IdentityProvider](r, KindIdentity, id)
 }
-
 func (r *Registry) Notifications(id string) (NotificationProvider, error) {
-	s := r.current()
-	return lookup("notifications", s.notify, id, "")
+	return get[NotificationProvider](r, KindNotifications, id)
 }
-
 func (r *Registry) Observability(id string) (ObservabilityProvider, error) {
-	s := r.current()
-	return lookup("observability", s.observe, id, "")
+	return get[ObservabilityProvider](r, KindObservability, id)
 }
 
-func sortedIDs[P any](m map[string]P) []string {
-	ids := make([]string, 0, len(m))
-	for id := range m {
+// List : les ids de la section kind, triés
+func (r *Registry) List(kind string) []string { return r.current()[kind].ids() }
+
+func (s *section) ids() []string {
+	ids := make([]string, 0, len(s.items))
+	for id := range s.items {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	return ids
 }
 
-func (r *Registry) ListSCM() []string        { return sortedIDs(r.current().scm) }
-func (r *Registry) ListCI() []string         { return sortedIDs(r.current().ci) }
-func (r *Registry) ListRegistries() []string { return sortedIDs(r.current().registry) }
-func (r *Registry) ListRuntimes() []string   { return sortedIDs(r.current().runtime) }
-func (r *Registry) ListSecrets() []string    { return sortedIDs(r.current().secrets) }
-func (r *Registry) ListIdentity() []string   { return sortedIDs(r.current().identity) }
-func (r *Registry) ListNotifications() []string {
-	return sortedIDs(r.current().notify)
-}
-func (r *Registry) ListObservability() []string {
-	return sortedIDs(r.current().observe)
+// Lookup : ce que l'annuaire sait du provider id de la section kind (vide :
+// celui par défaut). Registry est un Directory.
+func (r *Registry) Lookup(kind, id string) (Info, error) {
+	p, err := r.find(kind, id)
+	if err != nil {
+		return Info{}, err
+	}
+	info := Info{Kind: kind, ID: p.ID(), Default: p.ID() == r.current()[kind].def}
+	if pl, ok := p.(interface{ Platform() string }); ok {
+		info.Platform = pl.Platform()
+	}
+	return info, nil
 }
 
-// Entry : un provider en place, avec sa section (scm, ci, registry, runtime,
-// secrets, identity, notifications, observability) et sa vérification
+// Entry : un provider en place, avec sa section et sa vérification
 type Entry struct {
 	Kind    string
 	ID      string
@@ -219,20 +186,13 @@ type Entry struct {
 
 // Entries : tous les providers en place, par section puis par id
 func (r *Registry) Entries() []Entry {
-	s := r.current()
+	set := r.current()
 	var out []Entry
-	add := func(kind string, ids []string, def string, check func(string) func() (string, error)) {
-		for _, id := range ids {
-			out = append(out, Entry{Kind: kind, ID: id, Default: id == def, Check: check(id)})
+	for _, kind := range Kinds {
+		s := set[kind]
+		for _, id := range s.ids() {
+			out = append(out, Entry{Kind: kind, ID: id, Default: id == s.def, Check: s.items[id].Check})
 		}
 	}
-	add("scm", sortedIDs(s.scm), s.defaultSCM, func(id string) func() (string, error) { return s.scm[id].Check })
-	add("ci", sortedIDs(s.ci), s.defaultCI, func(id string) func() (string, error) { return s.ci[id].Check })
-	add("registry", sortedIDs(s.registry), s.defaultRegistry, func(id string) func() (string, error) { return s.registry[id].Check })
-	add("runtime", sortedIDs(s.runtime), s.defaultRuntime, func(id string) func() (string, error) { return s.runtime[id].Check })
-	add("secrets", sortedIDs(s.secrets), s.defaultSecrets, func(id string) func() (string, error) { return s.secrets[id].Check })
-	add("identity", sortedIDs(s.identity), s.defaultIdentity, func(id string) func() (string, error) { return s.identity[id].Check })
-	add("notifications", sortedIDs(s.notify), "", func(id string) func() (string, error) { return s.notify[id].Check })
-	add("observability", sortedIDs(s.observe), "", func(id string) func() (string, error) { return s.observe[id].Check })
 	return out
 }

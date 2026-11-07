@@ -22,7 +22,7 @@ import (
 // autres restent visibles.
 func ListDeployments(providers *provider.Registry, db *database.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ids := providers.ListRuntimes()
+		ids := providers.List(provider.KindRuntime)
 		if rtID := r.URL.Query().Get("provider"); rtID != "" {
 			ids = []string{rtID}
 		}
@@ -218,7 +218,7 @@ func GetLogs(providers *provider.Registry, db *database.DB) http.HandlerFunc {
 // du déploiement
 func deploymentRuntime(w http.ResponseWriter, r *http.Request, providers *provider.Registry, db *database.DB,
 	rtID, id string) (provider.RuntimeProvider, bool) {
-	candidates := providers.ListRuntimes()
+	candidates := providers.List(provider.KindRuntime)
 	if rtID != "" {
 		candidates = []string{rtID}
 	}

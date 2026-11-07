@@ -16,7 +16,7 @@ import (
 
 // buildDiscovery : la section catalogue.discovery, vérifiée contre les
 // providers de la configuration. Sans section : pas de découverte.
-func buildDiscovery(cfg *config.Config, providers *provider.Registry) (gitops.DiscoverySettings, error) {
+func buildDiscovery(cfg *config.Config, providers provider.Directory) (gitops.DiscoverySettings, error) {
 	dc := cfg.Catalogue.Discovery
 	if dc == nil {
 		return gitops.DiscoverySettings{}, nil
@@ -47,12 +47,12 @@ func buildDiscovery(cfg *config.Config, providers *provider.Registry) (gitops.Di
 			fail("group requis (groupe GitLab ou organisation GitHub)")
 			continue
 		}
-		scm, err := providers.SCM(s.SCM)
+		scm, err := providers.Lookup(provider.KindSCM, s.SCM)
 		if err != nil {
 			fail("scm : %v", err)
 			continue
 		}
-		ci, err := providers.CI(s.CI)
+		ci, err := providers.Lookup(provider.KindCI, s.CI)
 		if err != nil {
 			fail("ci : %v", err)
 			continue
@@ -61,11 +61,11 @@ func buildDiscovery(cfg *config.Config, providers *provider.Registry) (gitops.Di
 			fail("%v", err)
 			continue
 		}
-		src := gitops.DiscoverySource{SCM: scm.ID(), Group: group, CI: ci.ID(), Exclude: s.Exclude}
+		src := gitops.DiscoverySource{SCM: scm.ID, Group: group, CI: ci.ID, Exclude: s.Exclude}
 		// Registry facultatif, comme pour une stack : sans lui, l'image se
 		// saisit au déploiement
-		if reg, err := providers.GetRegistry(s.Registry); err == nil {
-			src.Registry = reg.ID()
+		if reg, err := providers.Lookup(provider.KindRegistry, s.Registry); err == nil {
+			src.Registry = reg.ID
 		} else if s.Registry != "" {
 			fail("registry : %v", err)
 			continue

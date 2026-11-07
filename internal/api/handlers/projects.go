@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -97,16 +98,12 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		scmID := req.SCMProvider
-		if scmID == "" {
-			scmID = stack.SCMProvider
-		}
-		scm, err := providers.SCM(scmID)
+		scm, err := providers.Lookup(provider.KindSCM, cmp.Or(req.SCMProvider, stack.SCMProvider))
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "scm provider: "+err.Error())
 			return
 		}
-		ci, err := providers.CI(stack.CIProvider)
+		ci, err := providers.Lookup(provider.KindCI, stack.CIProvider)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "ci provider: "+err.Error())
 			return
@@ -131,12 +128,12 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 
 		submit(w, r, runner, db, KindCreateProject, req.Name, createParams{
 			CreateProjectRequest: req,
-			SCMProvider:          scm.ID(),
-			CIProvider:           ci.ID(),
+			SCMProvider:          scm.ID,
+			CIProvider:           ci.ID,
 		}, map[string]any{
 			"stack":    stack.ID,
 			"language": stack.Language,
-			"scm":      scm.ID(),
+			"scm":      scm.ID,
 		})
 	}
 }

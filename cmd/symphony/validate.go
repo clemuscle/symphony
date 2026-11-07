@@ -291,6 +291,10 @@ func validateStacks(r *report, dir string, providers *provider.Registry, withCon
 		return
 	}
 	exists := filesOf(root)
+	var directory provider.Directory // nil sans configuration valide : stacks sans vérification des providers
+	if providers != nil {
+		directory = providers
+	}
 	switch {
 	case providers == nil && withConfig:
 		r.warn("configuration invalide : providers des stacks non vérifiés")
@@ -322,7 +326,7 @@ func validateStacks(r *report, dir string, providers *provider.Registry, withCon
 			r.fail(path.Join(d, file), err)
 			continue
 		}
-		s, err := gitops.CheckStack(d, file, string(content), exists, providers)
+		s, err := gitops.CheckStack(d, file, string(content), exists, directory)
 		if err != nil {
 			r.fail(filepath.Join(dir, d, file), err)
 			continue

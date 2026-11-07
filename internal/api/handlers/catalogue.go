@@ -107,12 +107,12 @@ func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *dat
 				return
 			}
 			repoPath := proj.RepoPath
-			ci, err := providers.CI(action.CIProvider)
+			ci, err := providers.Lookup(provider.KindCI, action.CIProvider)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "ci provider: "+err.Error())
 				return
 			}
-			scm, err := providers.SCM(proj.SCMProvider)
+			scm, err := providers.Lookup(provider.KindSCM, proj.SCMProvider)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "scm provider: "+err.Error())
 				return
@@ -135,11 +135,11 @@ func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *dat
 				Service:    svcName,
 				Action:     actionName,
 				Inputs:     inputs,
-				CIProvider: ci.ID(),
+				CIProvider: ci.ID,
 				Repo:       repoPath,
 				Ref:        proj.Branch,
 				Vars:       vars,
-			}, map[string]any{"action": actionName, "mode": "pipeline", "ci_provider": ci.ID(), "repo": repoPath, "inputs": inputs})
+			}, map[string]any{"action": actionName, "mode": "pipeline", "ci_provider": ci.ID, "repo": repoPath, "inputs": inputs})
 
 		default:
 			respondError(w, http.StatusBadRequest, "action non configurée : définir webhook_url ou ci_provider")

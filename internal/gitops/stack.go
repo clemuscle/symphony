@@ -316,34 +316,34 @@ func (s Stack) ciTemplateFor(platform string) (string, error) {
 // CI tourne sur son SCM et qu'elle a une CI pour cette plateforme. Renvoie la
 // stack avec les providers résolus (les vides désignent ceux par défaut ; le
 // registry reste vide s'il n'y en a pas).
-func resolveProviders(s Stack, providers *provider.Registry) (Stack, error) {
-	scm, err := providers.SCM(s.SCMProvider)
+func resolveProviders(s Stack, providers provider.Directory) (Stack, error) {
+	scm, err := providers.Lookup(provider.KindSCM, s.SCMProvider)
 	if err != nil {
 		return s, fmt.Errorf("scm provider: %w", err)
 	}
-	ci, err := providers.CI(s.CIProvider)
+	ci, err := providers.Lookup(provider.KindCI, s.CIProvider)
 	if err != nil {
 		return s, fmt.Errorf("ci provider: %w", err)
 	}
 	if err := provider.CheckCompatible(scm, ci); err != nil {
 		return s, err
 	}
-	if s.CITemplate, err = s.ciTemplateFor(scm.Platform()); err != nil {
+	if s.CITemplate, err = s.ciTemplateFor(scm.Platform); err != nil {
 		return s, err
 	}
-	s.SCMProvider, s.CIProvider = scm.ID(), ci.ID()
-	if reg, err := providers.GetRegistry(s.RegProvider); err == nil {
-		s.RegProvider = reg.ID()
+	s.SCMProvider, s.CIProvider = scm.ID, ci.ID
+	if reg, err := providers.Lookup(provider.KindRegistry, s.RegProvider); err == nil {
+		s.RegProvider = reg.ID
 	} else if s.RegProvider != "" {
 		return s, fmt.Errorf("registry provider: %w", err)
 	}
-	rt, err := providers.Runtime(s.RTProvider)
+	rt, err := providers.Lookup(provider.KindRuntime, s.RTProvider)
 	if err != nil {
 		return s, fmt.Errorf("runtime provider: %w", err)
 	}
-	s.RTProvider = rt.ID()
+	s.RTProvider = rt.ID
 	for env, id := range s.Environments {
-		if _, err := providers.Runtime(id); err != nil {
+		if _, err := providers.Lookup(provider.KindRuntime, id); err != nil {
 			return s, fmt.Errorf("environments.%s: runtime provider: %w", env, err)
 		}
 	}
@@ -404,7 +404,7 @@ func hasPrefix(exists map[string]bool, prefix string) bool {
 // (stack.yaml ou template.yaml), fichiers présents dans exists, et providers
 // existants et compatibles si providers n'est pas nil (symphony validate sans
 // configuration). La stack renvoyée a ses providers résolus.
-func CheckStack(dir, file, content string, exists map[string]bool, providers *provider.Registry) (Stack, error) {
+func CheckStack(dir, file, content string, exists map[string]bool, providers provider.Directory) (Stack, error) {
 	s, err := parseStack(dir, file, content)
 	if err == nil {
 		err = checkFiles(s, exists)

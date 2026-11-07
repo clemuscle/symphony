@@ -123,7 +123,7 @@ func TestConfigWatcher(t *testing.T) {
 	}
 	assertSCM := func(want string) {
 		t.Helper()
-		if got := providers.ListSCM(); len(got) != 1 || got[0] != want {
+		if got := providers.List("scm"); len(got) != 1 || got[0] != want {
 			t.Errorf("scm = %v, attendu [%s]", got, want)
 		}
 	}

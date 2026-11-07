@@ -2,7 +2,6 @@ package provider
 
 import (
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -76,16 +75,6 @@ type Pipeline struct {
 	Ref        string     `json:"ref"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FinishedAt *time.Time `json:"finished_at"`
-}
-
-// CheckCompatible vérifie qu'un CI peut tourner sur les repos d'un SCM :
-// GitLab CI ne lit pas un repo GitHub, et inversement
-func CheckCompatible(scm SCMProvider, ci CIProvider) error {
-	if scm.Platform() != ci.Platform() {
-		return fmt.Errorf("ci provider %s (%s) incompatible avec le scm provider %s (%s)",
-			ci.ID(), ci.Platform(), scm.ID(), scm.Platform())
-	}
-	return nil
 }
 
 // ─── REGISTRY ─────────────────────────────────────────────────────────────────

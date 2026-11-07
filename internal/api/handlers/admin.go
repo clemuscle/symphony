@@ -26,14 +26,11 @@ func ListStacks(stacks *gitops.StackLoader) http.HandlerFunc {
 
 func ListProviders(providers *provider.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		respond(w, http.StatusOK, map[string]any{
-			"scm":      providers.ListSCM(),
-			"ci":       providers.ListCI(),
-			"registry": providers.ListRegistries(),
-			"runtime":  providers.ListRuntimes(),
-			"secrets":  providers.ListSecrets(),
-			"identity": providers.ListIdentity(),
-		})
+		list := map[string][]string{}
+		for _, kind := range provider.Kinds {
+			list[kind] = providers.List(kind)
+		}
+		respond(w, http.StatusOK, list)
 	}
 }
 

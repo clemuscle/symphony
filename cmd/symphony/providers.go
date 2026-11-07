@@ -150,15 +150,11 @@ func assembleProviders(cfg *config.Config, secrets func(*provider.Registry, []co
 
 // logProviders journalise les providers enregistrés
 func logProviders(msg string, providers *provider.Registry) {
-	slog.Info(msg,
-		"scm", providers.ListSCM(),
-		"ci", providers.ListCI(),
-		"registry", providers.ListRegistries(),
-		"runtime", providers.ListRuntimes(),
-		"secrets", providers.ListSecrets(),
-		"identity", providers.ListIdentity(),
-		"notifications", providers.ListNotifications(),
-		"observability", providers.ListObservability())
+	var attrs []any
+	for _, kind := range provider.Kinds {
+		attrs = append(attrs, kind, providers.List(kind))
+	}
+	slog.Info(msg, attrs...)
 }
 
 // newSCM crée un provider SCM à partir de sa définition
