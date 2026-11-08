@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -56,8 +55,8 @@ type CreateParams struct {
 func (d flows) createRepo(_ context.Context, x *tasks.Exec, p CreateParams) error {
 	var repo provider.Repo
 	var pushedAt time.Time
-	created := x.Get("repo", &repo)
-	if created && x.Get("pushed_at", &pushedAt) {
+	created := x.Get(ResultRepo, &repo)
+	if created && x.Get(ResultPushedAt, &pushedAt) {
 		return nil
 	}
 	stack, err := d.Stacks.GetStack(p.Stack)
@@ -91,8 +90,8 @@ func (d flows) createRepo(_ context.Context, x *tasks.Exec, p CreateParams) erro
 			return fmt.Errorf("création du repo: %w", err)
 		}
 		repo = *r
-		x.Set("repo", repo)
-		x.Set("pipelines_url", ci.PipelinesURL(repo.WebURL))
+		x.Set(ResultRepo, repo)
+		x.Set(ResultPipelinesURL, ci.PipelinesURL(repo.WebURL))
 	}
 
 	// La fiche catalogue vit dans le repo : elle dépend de son URL
@@ -111,7 +110,7 @@ func (d flows) createRepo(_ context.Context, x *tasks.Exec, p CreateParams) erro
 	if err := scm.PushFiles(repo.Path, repo.DefaultBranch, files, "chore: scaffold initial [symphony]"); err != nil {
 		return fmt.Errorf("push du squelette: %w", err)
 	}
-	x.Set("pushed_at", pushedAt)
+	x.Set(ResultPushedAt, pushedAt)
 	return nil
 }
 
@@ -140,14 +139,9 @@ func scaffoldFiles(stacks *gitops.StackLoader, stack *gitops.Stack, ci provider.
 // stackKubernetes : les manifests Kubernetes de la stack, s'ils sont dans
 // les fichiers du repo créé (un paramètre peut les omettre)
 func stackKubernetes(stack *gitops.Stack, files map[string]string) *catalogue.Kubernetes {
-	k := stack.Kubernetes
-	switch {
-	case k == nil:
-		return nil
-	case k.Helm != "" && files[path.Join(k.Helm, "Chart.yaml")] != "":
-		return &catalogue.Kubernetes{Helm: k.Helm}
-	case k.Kustomize != "" && files[path.Join(k.Kustomize, "kustomization.yaml")] != "":
-		return &catalogue.Kubernetes{Kustomize: k.Kustomize}
+	if k := stack.Kubernetes; k != nil && files[k.Marker()] != "" {
+		kept := *k
+		return &kept
 	}
 	return nil
 }
@@ -157,7 +151,7 @@ func stackKubernetes(stack *gitops.Stack, files map[string]string) *catalogue.Ku
 // signalé dans les résultats.
 func (d flows) registerProject(_ context.Context, x *tasks.Exec, p CreateParams) error {
 	var repo provider.Repo
-	if !x.Get("repo", &repo) {
+	if !x.Get(ResultRepo, &repo) {
 		return errors.New("repo absent des résultats de l'étape précédente")
 	}
 	stack, err := d.Stacks.GetStack(p.Stack)
@@ -207,7 +201,7 @@ func (d flows) registerProject(_ context.Context, x *tasks.Exec, p CreateParams)
 	} else if err != nil {
 		return fmt.Errorf("db: %w", err)
 	}
-	x.Set("registry_url", proj.RegistryURL)
+	x.Set(ResultRegistryURL, proj.RegistryURL)
 
 	// La fiche est dans le repo depuis le premier commit : le catalogue la lit
 	// dès que le projet est en base
@@ -221,12 +215,12 @@ func (d flows) registerProject(_ context.Context, x *tasks.Exec, p CreateParams)
 		}
 		if err != nil {
 			slog.Warn("webhook de pipeline", "project", p.Name, "error", err)
-			x.Set("webhook", "sondage seulement : "+err.Error())
+			x.Set(ResultWebhook, "sondage seulement : "+err.Error())
 		} else {
-			x.Set("webhook", "ok")
+			x.Set(ResultWebhook, "ok")
 		}
 	} else {
-		x.Set("webhook", "désactivé (sondage)")
+		x.Set(ResultWebhook, "désactivé (sondage)")
 	}
 	return nil
 }
@@ -236,11 +230,11 @@ func (d flows) registerProject(_ context.Context, x *tasks.Exec, p CreateParams)
 func (d flows) waitFirstPipeline(_ context.Context, x *tasks.Exec, p CreateParams) error {
 	var repo provider.Repo
 	var pushedAt time.Time
-	if !x.Get("repo", &repo) || !x.Get("pushed_at", &pushedAt) {
+	if !x.Get(ResultRepo, &repo) || !x.Get(ResultPushedAt, &pushedAt) {
 		return errors.New("repo absent des résultats de l'étape précédente")
 	}
 	var pipelinesURL string
-	x.Get("pipelines_url", &pipelinesURL)
+	x.Get(ResultPipelinesURL, &pipelinesURL)
 	x.WaitPipeline(p.CIProvider, repo.Path, "", pipelinesURL, pushedAt)
 	return nil
 }
@@ -254,10 +248,11 @@ func catalogueFile(base string, p CreateParams, stack *gitops.Stack, repo *provi
 	ci provider.CIProvider, createdBy string, kube *catalogue.Kubernetes, infra *catalogue.Infra) (string, error) {
 	svc := catalogue.Service{}
 	if base != "" {
-		var err error
-		if svc, err = gitops.ParseService(p.Name, base); err != nil {
-			return "", fmt.Errorf("fiche catalogue de la stack: %w", err)
+		f, err := gitops.ParseFiche(base, p.Name)
+		if err != nil {
+			return "", fmt.Errorf("fiche catalogue de la stack : %w", err)
 		}
+		svc = f.Service
 	}
 	svc.Metadata.Name = p.Name
 	m := &svc.Metadata

@@ -58,7 +58,8 @@ func TestCatalogueFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, _ = gitops.ParseService("payment-api", content)
+	f, _ := gitops.ParseFiche(content, "payment-api")
+	svc = f.Service
 	if svc.Metadata.Owner != "team-x" || svc.Metadata.Tier != "critical" {
 		t.Errorf("fusion metadata : %+v", svc.Metadata)
 	}

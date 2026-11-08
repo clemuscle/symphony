@@ -182,7 +182,7 @@ export interface Task {
   steps: string[]
   step: number
   detail: string
-  result: Record<string, unknown> | null
+  result: TaskResult | null
   error?: string
   wait?: { approval?: boolean; web_url?: string } | null // approbation ou pipeline attendue
   created_by: string
@@ -202,6 +202,17 @@ export interface DeployTarget {
 }
 
 export interface Decision { approved: boolean; by: string; at: string; comment?: string }
+
+// Résultats d'une tâche (clés : constantes Result* de internal/workflows,
+// et approval de internal/tasks), ceux que l'interface lit
+export interface TaskResult {
+  repo?: { web_url?: string }
+  pipeline?: { web_url?: string }
+  pipelines_url?: string
+  deployment?: { url?: string }
+  target?: DeployTarget
+  approval?: Decision
+}
 
 // Un déploiement en attente d'approbation (GET /api/v1/approvals)
 export interface Approval {

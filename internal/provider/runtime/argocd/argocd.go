@@ -103,6 +103,7 @@ func (p *Provider) Type() string { return "argocd" }
 // SecretRefs : oui si un ClusterSecretStore est configuré. Les secrets ne vont
 // jamais dans Git : une ExternalSecret les fait lire dans le cluster.
 func (p *Provider) SecretRefs() bool { return p.cfg.SecretStore != "" }
+func (p *Provider) Kubernetes() bool { return true }
 
 // secretEnv : références des secrets → entrées de l'ExternalSecret. Le coffre
 // du ClusterSecretStore est celui du provider SecretStoreProvider.
@@ -169,8 +170,8 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 	if err := p.prune(req.Name, files); err != nil {
 		return nil, err
 	}
-	meta := appMeta{project: req.Project, environment: req.Environment, image: image + ":" + tag,
-		helm: req.Manifests != nil && req.Manifests.Kind == "helm", infra: infraKinds(req.Infra)}
+	meta := appMeta{project: req.Project, environment: req.Environment, image: provider.ImageRef(image, tag),
+		helm: req.Manifests != nil && req.Manifests.Kind == provider.ManifestsHelm, infra: infraKinds(req.Infra)}
 	if meta.project == "" {
 		meta.project = req.Name
 	}

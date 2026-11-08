@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -118,7 +119,7 @@ type stackDoc struct {
 }
 
 // Plateformes des CI (provider.SCMProvider.Platform)
-var ciPlatforms = []string{"gitlab", "github"}
+var ciPlatforms = []string{provider.PlatformGitLab, provider.PlatformGitHub}
 
 // parseStack lit le stack.yaml (ou template.yaml) du dossier dir. Le nom de
 // la stack doit être celui du dossier, ce qui garantit des id uniques.
@@ -152,7 +153,7 @@ func parseStack(dir, file, content string) (Stack, error) {
 		ciTemplates[""] = doc.Spec.CITemplate
 	case len(doc.Spec.CITemplates) > 0:
 		for platform, file := range doc.Spec.CITemplates {
-			if !contains(ciPlatforms, platform) {
+			if !slices.Contains(ciPlatforms, platform) {
 				return Stack{}, fmt.Errorf("spec.ci_templates.%s : plateforme inconnue (%s)", platform, strings.Join(ciPlatforms, ", "))
 			}
 			ciTemplates[platform] = file
@@ -355,11 +356,7 @@ func checkFiles(s Stack, exists map[string]bool) error {
 		return fmt.Errorf("skeleton %s introuvable ou vide", s.Skeleton)
 	}
 	if k := s.Kubernetes; k != nil {
-		dir, marker := k.Kustomize, "kustomization.yaml"
-		if k.Helm != "" {
-			dir, marker = k.Helm, "Chart.yaml"
-		}
-		want := path.Join(dir, marker)
+		want := k.Marker()
 		found := false
 		for f := range exists {
 			if strings.HasPrefix(f, s.Skeleton+"/") && RepoPath(s, f) == want {
@@ -436,15 +433,6 @@ func (s Stack) Keep(p string, values map[string]any) bool {
 		}
 	}
 	return true
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

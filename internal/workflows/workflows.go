@@ -19,6 +19,21 @@ const (
 	KindActionPipeline = "action_pipeline"
 )
 
+// Résultats des tâches (Exec.Set), lus aussi par le front (types.ts :
+// TaskResult) : ce qu'une étape a fait, et ce qu'une étape rejouée retrouve
+const (
+	ResultRepo         = "repo"          // provider.Repo créé
+	ResultPushedAt     = "pushed_at"     // premier commit poussé
+	ResultPipelinesURL = "pipelines_url" // page des pipelines du repo
+	ResultPipeline     = "pipeline"      // provider.Pipeline lancée
+	ResultDeployment   = "deployment"    // provider.Deployment
+	ResultTarget       = "target"        // DeployTarget
+	ResultReleaseID    = "release_id"    // version de l'historique
+	ResultRegistryURL  = "registry_url"
+	ResultWebhook      = "webhook"     // abonnement aux pipelines du repo
+	ResultHTTPStatus   = "http_status" // réponse du webhook d'une action
+)
+
 // flows : ce dont les étapes des tâches ont besoin. Les providers et les
 // réglages sont relus à chaque étape : la configuration peut changer pendant
 // une tâche.

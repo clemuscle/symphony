@@ -10,9 +10,9 @@ const kindLabels: Record<string, string> = {
 
 // Cible d'un déploiement (résultat « target » posé par le serveur dès la
 // première étape) et décision d'un lead (résultat « approval »)
-export const deployTarget = (task: Pick<Task, 'result'>): DeployTarget => (task.result?.target ?? {}) as DeployTarget
+export const deployTarget = (task: Pick<Task, 'result'>): DeployTarget => task.result?.target ?? {}
 export const decision = (task: Pick<Task, 'result'>): Decision | undefined =>
-  task.result?.approval as Decision | undefined
+  task.result?.approval
 
 // Libellé d'une tâche ; un déploiement dit son environnement, une promotion
 // d'où elle part, un retour arrière qu'il en est un

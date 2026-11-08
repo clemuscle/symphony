@@ -129,18 +129,15 @@ func (d flows) deleteSecrets(_ context.Context, x *tasks.Exec, p DeleteParams) e
 	if err != nil {
 		return err
 	}
-	list, err := sp.ListSecrets(AppSecretsPrefix(p.Name))
+	list, err := sp.ListSecrets(provider.AppSecretsPrefix(p.Name))
 	if err != nil {
 		return fmt.Errorf("secrets du projet : %w", err)
 	}
 	for _, s := range list {
 		x.Progress("secret %s", s.Name)
-		if err := sp.DeleteSecret(AppSecretsPrefix(p.Name)+"/"+s.Name, ""); err != nil && !errors.Is(err, provider.ErrNotFound) {
+		if err := sp.DeleteSecret(provider.AppSecretPath(p.Name, s.Name), ""); err != nil && !errors.Is(err, provider.ErrNotFound) {
 			return fmt.Errorf("secret %s : %w", s.Name, err)
 		}
 	}
 	return nil
 }
-
-// AppSecretsPrefix : le dossier des secrets d'un projet
-func AppSecretsPrefix(project string) string { return "apps/" + project }

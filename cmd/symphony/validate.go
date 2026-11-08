@@ -222,7 +222,7 @@ func validateOfficial(r *report, names []string, providers provider.Directory) {
 	if slices.Contains(names, "*") {
 		names = gitops.OfficialNames(official)
 	}
-	exists := filesOf(official)
+	exists, _ := gitops.FilesOf(official) // embarqué : lisible
 	for _, name := range names {
 		content, err := fs.ReadFile(official, path.Join(name, gitops.StackFile))
 		if err != nil {
@@ -234,18 +234,6 @@ func validateOfficial(r *report, names []string, providers provider.Directory) {
 		}
 		r.ok("stack officielle %s", name)
 	}
-}
-
-// filesOf : les fichiers de fsys
-func filesOf(fsys fs.FS) map[string]bool {
-	exists := map[string]bool{}
-	fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			exists[p] = true
-		}
-		return nil
-	})
-	return exists
 }
 
 // validateBootstrap : un bootstrap ne porte que config_source et ses
@@ -272,12 +260,12 @@ func validateBootstrap(r *report, cfg *config.Config) {
 // contre les providers de la configuration s'il y en a
 func validateStacks(r *report, dir string, directory provider.Directory, withConfig bool) {
 	r.section("Stacks " + dir)
-	root := os.DirFS(dir)
-	if _, err := fs.Stat(root, "."); err != nil {
+	exists, err := gitops.FilesOf(os.DirFS(dir))
+	if err != nil {
 		r.fail("lecture", err)
 		return
 	}
-	exists := filesOf(root)
+	root := os.DirFS(dir)
 	switch {
 	case directory == nil && withConfig:
 		r.warn("configuration invalide : providers des stacks non vérifiés")

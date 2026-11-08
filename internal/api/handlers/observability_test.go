@@ -100,7 +100,7 @@ func TestProjectHealthAndLogs(t *testing.T) {
 		!*production.SLO.AvailabilityMet || *production.SLO.LatencyMet || *production.SLO.ErrorBudgetLeft < 0.49 || *production.SLO.ErrorBudgetLeft > 0.51 {
 		t.Errorf("production : %+v, SLO %+v", production, production.SLO)
 	}
-	if prom.last.Labels["project"] != name || prom.last.Labels["environment"] != "production" || prom.last.ErrorRatio != "custom({{selector}})" {
+	if prom.last.Project != name || prom.last.Environment != "production" || prom.last.ErrorRatio != "custom({{selector}})" {
 		t.Errorf("requête : %+v", prom.last)
 	}
 
@@ -129,7 +129,7 @@ func TestProjectHealthAndLogs(t *testing.T) {
 			t.Errorf("%s : %d %s", c.who, code, body)
 		}
 	}
-	if !loki.lastLog.Errors || loki.lastLog.Contains != "boom" || loki.lastLog.Since != 6*time.Hour || loki.lastLog.Labels["environment"] != "production" {
+	if !loki.lastLog.Errors || loki.lastLog.Contains != "boom" || loki.lastLog.Since != 6*time.Hour || loki.lastLog.Environment != "production" {
 		t.Errorf("requête de journaux : %+v", loki.lastLog)
 	}
 }

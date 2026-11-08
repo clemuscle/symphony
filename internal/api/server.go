@@ -26,7 +26,7 @@ func NewServer(d *app.Deps) http.Handler {
 	r.Use(security.CORS)
 
 	// Health et métriques Prometheus (publics : à protéger au niveau réseau)
-	r.Get("/healthz", healthz)
+	r.Get("/healthz", handlers.Healthz)
 	r.Method(http.MethodGet, "/metrics", metrics.Handler())
 	// Spécification OpenAPI de l'API (publique : elle ne décrit que des routes)
 	r.Get("/api/openapi.yaml", serveOpenAPI)
@@ -115,12 +115,6 @@ func NewServer(d *app.Deps) http.Handler {
 	r.Handle("/*", web.Handler())
 
 	return r
-}
-
-func healthz(w http.ResponseWriter, r *http.Request) {
-	respond(w, http.StatusOK, map[string]string{
-		"status": "ok",
-	})
 }
 
 // openAPISpec : la spécification de l'API, tenue à jour avec les routes

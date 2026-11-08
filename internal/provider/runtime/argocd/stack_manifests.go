@@ -249,11 +249,11 @@ func (s service) stackFiles(m *provider.Manifests, in *provider.Infra) (map[stri
 	switch {
 	case m == nil:
 		files, err = s.files()
-	case m.Kind == "helm" && in != nil:
+	case m.Kind == provider.ManifestsHelm && in != nil:
 		return nil, fmt.Errorf("infra de la stack : avec un chart Helm, l'infra est dans le chart")
-	case m.Kind == "helm":
+	case m.Kind == provider.ManifestsHelm:
 		return s.helmFiles(m.Files)
-	case m.Kind == "kustomize":
+	case m.Kind == provider.ManifestsKustomize:
 		files, err = s.kustomizeFiles(m.Files)
 	default:
 		return nil, fmt.Errorf("manifests de la stack : type %q inconnu (helm, kustomize)", m.Kind)

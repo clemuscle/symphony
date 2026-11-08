@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ func (d flows) callActionWebhook(_ context.Context, x *tasks.Exec, p ActionParam
 		"task_id":      x.Task().ID,
 		"triggered_at": time.Now().UTC().Format(time.RFC3339),
 	})
-	x.Set("http_status", status)
+	x.Set(ResultHTTPStatus, status)
 	if err != nil {
 		return fmt.Errorf("webhook: %w", err)
 	}
@@ -51,24 +52,17 @@ func (d flows) runActionPipeline(_ context.Context, x *tasks.Exec, p ActionParam
 		return err
 	}
 	var pipeline provider.Pipeline
-	if !x.Get("pipeline", &pipeline) {
+	if !x.Get(ResultPipeline, &pipeline) {
 		x.Progress("lancement sur %s", p.Repo)
 		started, err := ci.TriggerPipeline(p.Repo, cmp.Or(p.Ref, provider.DefaultBranch), p.Vars)
 		if err != nil {
 			return fmt.Errorf("pipeline: %w", err)
 		}
 		pipeline = *started
-		x.Set("pipeline", pipeline)
-		d.DB.CreatePipeline(&database.Pipeline{
-			ProjectName: p.Repo,
-			PipelineID:  pipeline.ID,
-			CIProvider:  ci.ID(),
-			Type:        "action",
-			Status:      pipeline.Status,
-			WebURL:      pipeline.WebURL,
-			Ref:         pipeline.Ref,
-			TriggeredBy: x.Task().CreatedBy,
-		})
+		x.Set(ResultPipeline, pipeline)
+		if err := d.DB.RecordPipeline(p.Repo, ci.ID(), database.PipelineAction, x.Task().CreatedBy, pipeline); err != nil {
+			slog.Warn("historique des pipelines", "repo", p.Repo, "error", err)
+		}
 	}
 	x.WaitPipeline(ci.ID(), p.Repo, pipeline.ID, pipeline.WebURL, time.Now())
 	return nil

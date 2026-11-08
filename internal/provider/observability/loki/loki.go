@@ -48,7 +48,7 @@ const errorFilter = `|~ "(?i)(error|exception|panic|fatal|traceback)"`
 func (p *Provider) Logs(q provider.LogQuery) ([]provider.LogLine, error) {
 	selector := q.Selector
 	if selector == "" {
-		selector = observability.Selector(q.Labels)
+		selector = observability.Selector(q.Service)
 	}
 	query := "{" + selector + "}"
 	if q.Errors {

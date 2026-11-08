@@ -98,13 +98,6 @@ type backstageSpec struct {
 	Infra        *catalogue.Infra        `yaml:"infra,omitempty"`
 }
 
-// ParseService lit la fiche d'un projet et lui donne le nom du projet. Une
-// fiche invalide est une erreur, pas une fiche vide.
-func ParseService(name, content string) (catalogue.Service, error) {
-	f, err := ParseFiche(content, name)
-	return f.Service, err
-}
-
 // ParseFiche lit une fiche. Un fichier Backstage peut décrire plusieurs
 // entités : le Component retenu est celui qui s'appelle name, ou le seul du
 // fichier. name vide : le nom de la fiche est gardé (découverte).

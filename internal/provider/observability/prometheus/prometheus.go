@@ -69,7 +69,7 @@ const (
 func (p *Provider) Signals(q provider.SignalQuery) (*provider.Signals, error) {
 	selector := q.Selector
 	if selector == "" {
-		selector = observability.Selector(q.Labels)
+		selector = observability.Selector(q.Service)
 	}
 	expand := func(query, fallback string) string {
 		if query == "" {

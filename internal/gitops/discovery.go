@@ -168,9 +168,6 @@ func (d *Discoverer) SetSettings(s DiscoverySettings) {
 
 // Wake demande un scan sans attendre l'intervalle
 func (d *Discoverer) Wake() {
-	if d == nil {
-		return
-	}
 	select {
 	case d.wake <- struct{}{}:
 	default:
@@ -200,17 +197,15 @@ func (d *Discoverer) Start() {
 
 // Report : le dernier scan
 func (d *Discoverer) Report() DiscoveryReport {
-	if d == nil {
-		return DiscoveryReport{Sources: []SourceReport{}, Errors: []DiscoveryError{}, Orphans: []DiscoveryOrphan{}}
-	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	r := d.report
 	r.Enabled = len(d.settings.Sources) > 0
 	r.Interval = FormatInterval(cmpInterval(d.settings.Interval))
-	r.Sources = slices.Clone(r.Sources)
-	r.Errors = slices.Clone(r.Errors)
-	r.Orphans = slices.Clone(r.Orphans)
+	// Copies jamais nulles : le front lit des listes, même avant le premier scan
+	r.Sources = append([]SourceReport{}, r.Sources...)
+	r.Errors = append([]DiscoveryError{}, r.Errors...)
+	r.Orphans = append([]DiscoveryOrphan{}, r.Orphans...)
 	return r
 }
 
@@ -236,9 +231,6 @@ func cmpInterval(i time.Duration) time.Duration {
 // Matched : le projet découvert name est encore donné par sa source (le
 // retirer de Symphony ne servirait à rien : le scan suivant le reprendrait)
 func (d *Discoverer) Matched(name string) bool {
-	if d == nil {
-		return false
-	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.matched[name]

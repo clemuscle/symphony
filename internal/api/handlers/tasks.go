@@ -41,9 +41,9 @@ func submit(w http.ResponseWriter, r *http.Request, runner *tasks.Runner, db *da
 func ListTasks(d *app.Deps) http.HandlerFunc {
 	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		if limit <= 0 || limit > 200 {
-			limit = 50
+		limit, ok := queryLimit(w, r, 50, 200)
+		if !ok {
+			return
 		}
 		list, err := db.ListTasks(database.TaskFilter{Resource: r.URL.Query().Get("resource"), Limit: limit})
 		if err != nil {

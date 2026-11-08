@@ -72,7 +72,8 @@ func TestAdminStatus(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	AdminStatus(&app.Deps{Providers: r, ConfigStatus: status, Stacks: stacks, Syncer: syncer})(rec, httptest.NewRequest("GET", "/api/v1/admin/status", nil))
+	AdminStatus(&app.Deps{Providers: r, ConfigStatus: status, Stacks: stacks, Syncer: syncer,
+		Discovery: gitops.NewDiscoverer(r, nil, syncer.File, func() {})})(rec, httptest.NewRequest("GET", "/api/v1/admin/status", nil))
 	var got struct {
 		Config    config.Status    `json:"config"`
 		Providers []providerStatus `json:"providers"`

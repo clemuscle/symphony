@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
@@ -129,7 +128,7 @@ func Promote(d *app.Deps) http.HandlerFunc {
 			Approval:     approval,
 		}, map[string]any{
 			"promotion": from.Name + " → " + to.Name,
-			"image":     image + ":" + tag,
+			"image":     provider.ImageRef(image, tag),
 			"provider":  to.Runtime,
 			"approval":  approval,
 		})
@@ -145,9 +144,9 @@ func ListReleases(d *app.Deps) http.HandlerFunc {
 	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		limit, _ := strconv.Atoi(q.Get("limit"))
-		if limit <= 0 || limit > 500 {
-			limit = 50
+		limit, ok := queryLimit(w, r, 50, 500)
+		if !ok {
+			return
 		}
 		f := database.ReleaseFilter{Project: q.Get("project"), Latest: q.Get("latest") == "true", Limit: limit}
 		if q.Has("environment") {
@@ -214,7 +213,7 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 			return
 		}
 		if current == "" && len(history) > 0 {
-			current = history[0].Image + ":" + provider.OrLatest(history[0].Tag)
+			current = provider.ImageRef(history[0].Image, history[0].Tag)
 		}
 
 		var target *database.Deployment
@@ -227,7 +226,7 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 				}
 				continue
 			}
-			if ranOnce(*h) && !provider.MutableTag(h.Tag) && h.Image+":"+h.Tag != current {
+			if ranOnce(*h) && !provider.MutableTag(h.Tag) && provider.ImageRef(h.Image, h.Tag) != current {
 				target = h
 				break
 			}
@@ -257,7 +256,7 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 			Origin:      database.OriginRollback,
 			Approval:    approval,
 		}, map[string]any{
-			"rollback":    current + " → " + target.Image + ":" + target.Tag,
+			"rollback":    current + " → " + provider.ImageRef(target.Image, target.Tag),
 			"release_id":  target.ID,
 			"environment": env.Name,
 			"provider":    rt.ID(),

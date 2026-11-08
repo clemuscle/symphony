@@ -138,7 +138,7 @@ func checkInfraRuntimes(providers *provider.Registry, envs environments.List, st
 		if err != nil {
 			return fmt.Errorf("runtime %s : %w", id, err)
 		}
-		if rt.Type() != "argocd" {
+		if !rt.Kubernetes() {
 			where := "le runtime " + rt.ID()
 			if env != "" {
 				where = fmt.Sprintf("l'environnement %s tourne sur %s (%s)", env, rt.ID(), rt.Type())

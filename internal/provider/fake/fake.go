@@ -298,6 +298,7 @@ func (r *Runtime) Type() string {
 	return "fake"
 }
 func (r *Runtime) SecretRefs() bool { return r.refs }
+func (r *Runtime) Kubernetes() bool { return r.Kind == "argocd" }
 
 func (r *Runtime) Deploy(req provider.DeployRequest) (*provider.Deployment, error) {
 	r.mu.Lock()

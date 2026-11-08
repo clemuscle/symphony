@@ -16,6 +16,10 @@ func SplitImage(image, tag string) (string, string) {
 	return repo, OrLatest(tag)
 }
 
+// ImageRef : l'image complète (dépôt:tag), tag vide : latest ; l'inverse de
+// SplitImage
+func ImageRef(repo, tag string) string { return repo + ":" + OrLatest(tag) }
+
 // LatestTag : le tag d'une image qui n'en précise pas
 const LatestTag = "latest"
 

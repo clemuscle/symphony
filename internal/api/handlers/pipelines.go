@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/clemuscle/symphony/internal/app"
@@ -50,16 +51,9 @@ func TriggerPipeline(d *app.Deps) http.HandlerFunc {
 			return
 		}
 
-		db.CreatePipeline(&database.Pipeline{
-			ProjectName: proj.RepoPath,
-			PipelineID:  pipeline.ID,
-			CIProvider:  ci.ID(),
-			Type:        "manual",
-			Status:      pipeline.Status,
-			WebURL:      pipeline.WebURL,
-			Ref:         pipeline.Ref,
-			TriggeredBy: userID(r),
-		})
+		if err := db.RecordPipeline(proj.RepoPath, ci.ID(), database.PipelineManual, userID(r), *pipeline); err != nil {
+			slog.Warn("historique des pipelines", "project", proj.Name, "error", err)
+		}
 		audit(db, r, "trigger_pipeline", proj.Name, map[string]any{
 			"ref":         req.Ref,
 			"ci_provider": ci.ID(),
@@ -95,7 +89,9 @@ func GetPipelineStatus(d *app.Deps) http.HandlerFunc {
 			return
 		}
 
-		db.UpdatePipelineStatus(pipelineID, pipeline.Status)
+		if err := db.UpdatePipelineStatus(pipelineID, pipeline.Status); err != nil {
+			slog.Warn("historique des pipelines", "pipeline", pipelineID, "error", err)
+		}
 		respond(w, http.StatusOK, pipeline)
 	}
 }

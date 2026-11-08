@@ -105,15 +105,8 @@ function stepState(i: number): StepState {
 
 // Liens utiles selon le type de tâche : repo, pipeline en cours, service déployé
 // Résultats des étapes utiles à l'affichage (le reste n'est pas lu)
-interface TaskResult {
-  repo?: { web_url?: string }
-  pipeline?: { web_url?: string }
-  pipelines_url?: string
-  deployment?: { url?: string }
-}
-
 const links = computed(() => {
-  const r = (props.task.result ?? {}) as TaskResult
+  const r = props.task.result ?? {}
   const out: { label: string; url: string }[] = []
   if (r.repo?.web_url) out.push({ label: 'Repo', url: r.repo.web_url })
   const pipeline = props.task.wait?.web_url || r.pipeline?.web_url || r.pipelines_url

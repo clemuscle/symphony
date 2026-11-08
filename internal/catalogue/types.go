@@ -1,5 +1,7 @@
 package catalogue
 
+import "path"
+
 type Service struct {
 	APIVersion string      `yaml:"apiVersion" json:"api_version"`
 	Kind       string      `yaml:"kind"       json:"kind"`
@@ -69,6 +71,15 @@ type InfraSecretRef struct {
 type Kubernetes struct {
 	Helm      string `yaml:"helm,omitempty"      json:"helm,omitempty"`
 	Kustomize string `yaml:"kustomize,omitempty" json:"kustomize,omitempty"`
+}
+
+// Marker : le fichier qui fait du dossier un chart (Chart.yaml) ou une base
+// (kustomization.yaml)
+func (k Kubernetes) Marker() string {
+	if k.Helm != "" {
+		return path.Join(k.Helm, "Chart.yaml")
+	}
+	return path.Join(k.Kustomize, "kustomization.yaml")
 }
 
 type Link struct {

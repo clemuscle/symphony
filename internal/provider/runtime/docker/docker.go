@@ -107,6 +107,7 @@ func (p *Provider) ID() string { return p.id }
 // SecretRefs : non, Symphony résout les secrets et les passe dans EnvVars (le
 // conteneur les reçoit dans son environnement, comme toute variable)
 func (p *Provider) SecretRefs() bool { return false }
+func (p *Provider) Kubernetes() bool { return false }
 func (p *Provider) Type() string     { return "docker" }
 
 func (p *Provider) docker(method, path string, body any) ([]byte, int, error) {
@@ -178,7 +179,7 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		return nil, fmt.Errorf("l'infra de cette stack (manifests d'opérateurs) demande un runtime Kubernetes (argocd), pas docker")
 	}
 	repo, tag := provider.SplitImage(req.Image, req.Tag)
-	image := repo + ":" + tag
+	image := provider.ImageRef(repo, tag)
 
 	// Pull avant de toucher au container en place : si l'image est
 	// inaccessible, l'ancien déploiement continue de tourner. Une image

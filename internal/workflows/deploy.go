@@ -36,8 +36,19 @@ type DeployParams struct {
 	Approval bool `json:"approval,omitempty"`
 }
 
-// DeployTarget : résultat « target » d'une tâche de déploiement, lu par
-// l'activité et les approbations
+// Target : ce que la tâche montre du déploiement demandé (résultat
+// « target », lu par l'activité, les approbations et les notifications)
+func (p DeployParams) Target() DeployTarget {
+	return DeployTarget{
+		Environment:  p.Environment,
+		Image:        provider.ImageRef(p.Image, p.Tag),
+		Origin:       p.Origin,
+		PromotedFrom: p.PromotedFrom,
+		Approval:     p.Approval,
+	}
+}
+
+// DeployTarget : résultat « target » d'une tâche de déploiement
 type DeployTarget struct {
 	Environment  string `json:"environment,omitempty"`
 	Image        string `json:"image"`
@@ -51,14 +62,8 @@ type DeployTarget struct {
 // admin) l'approuve ou la refuse (Runner.Decide).
 func (d flows) awaitApproval(_ context.Context, x *tasks.Exec, p DeployParams) error {
 	var target DeployTarget
-	if !x.Get("target", &target) {
-		x.Set("target", DeployTarget{
-			Environment:  p.Environment,
-			Image:        p.Image + ":" + provider.OrLatest(p.Tag),
-			Origin:       p.Origin,
-			PromotedFrom: p.PromotedFrom,
-			Approval:     p.Approval,
-		})
+	if !x.Get(ResultTarget, &target) {
+		x.Set(ResultTarget, p.Target())
 	}
 	var decision tasks.Decision
 	if p.Approval && !x.Get(tasks.ResultApproval, &decision) {
@@ -69,7 +74,7 @@ func (d flows) awaitApproval(_ context.Context, x *tasks.Exec, p DeployParams) e
 
 func (d flows) deploy(_ context.Context, x *tasks.Exec, p DeployParams) error {
 	var done provider.Deployment
-	if x.Get("deployment", &done) {
+	if x.Get(ResultDeployment, &done) {
 		return nil
 	}
 	rt, err := d.Providers.Runtime(p.Runtime)
@@ -134,8 +139,8 @@ func (d flows) deploy(_ context.Context, x *tasks.Exec, p DeployParams) error {
 	if err := d.DB.CreateDeployment(release); err != nil {
 		return fmt.Errorf("historique des déploiements : %w", err)
 	}
-	x.Set("release_id", release.ID)
-	x.Set("deployment", deployment)
+	x.Set(ResultReleaseID, release.ID)
+	x.Set(ResultDeployment, deployment)
 	return nil
 }
 
@@ -144,7 +149,7 @@ func (d flows) deploy(_ context.Context, x *tasks.Exec, p DeployParams) error {
 // pods pour Argo CD. La version de l'historique passe à running, ou failed.
 func (d flows) waitRunning(ctx context.Context, x *tasks.Exec, p DeployParams) (err error) {
 	var releaseID int
-	if x.Get("release_id", &releaseID) {
+	if x.Get(ResultReleaseID, &releaseID) {
 		defer func() {
 			status := database.ReleaseRunning
 			if err != nil {
@@ -159,7 +164,7 @@ func (d flows) waitRunning(ctx context.Context, x *tasks.Exec, p DeployParams) (
 		}()
 	}
 	var dep provider.Deployment
-	if !x.Get("deployment", &dep) {
+	if !x.Get(ResultDeployment, &dep) {
 		return errors.New("déploiement absent des résultats de l'étape précédente")
 	}
 	rt, err := d.Providers.Runtime(p.Runtime)
@@ -180,7 +185,7 @@ func (d flows) waitRunning(ctx context.Context, x *tasks.Exec, p DeployParams) (
 		switch st.Status {
 		case provider.DeploymentRunning:
 			st.Provider = rt.ID()
-			x.Set("deployment", st)
+			x.Set(ResultDeployment, st)
 			return nil
 		case provider.DeploymentError, provider.DeploymentStopped:
 			return fmt.Errorf("le service ne démarre pas (%s)", x.Task().Detail)
@@ -213,7 +218,11 @@ func (d flows) metricsPath(project string) string {
 // projet). Secrets : références si le runtime les transmet lui-même (byRef),
 // sinon résolus ici. Valeurs jamais enregistrées dans la tâche.
 func (d flows) appEnvVars(project, env string, byRef bool) (map[string]string, map[string]provider.SecretRef, error) {
-	plain, secrets, err := appEnv(d.Store, project, env)
+	secretType := func(id string) string {
+		info, _ := d.Providers.Lookup(provider.KindSecrets, id) // absent : la résolution échouera
+		return info.Type
+	}
+	plain, secrets, err := appEnv(d.Store, secretType, project, env)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -232,19 +241,19 @@ func (d flows) appEnvVars(project, env string, byRef bool) (map[string]string, m
 
 // stackManifests : le chart Helm ou la base Kustomize que la fiche du projet
 // déclare (spec.kubernetes, écrit par sa stack), lus sur main dans son repo.
-// Seul le runtime argocd s'en sert ; nil : il génère ses manifests.
+// Seul un runtime Kubernetes s'en sert ; nil : il génère ses manifests.
 func (d flows) stackManifests(project string, rt provider.RuntimeProvider) (*provider.Manifests, error) {
-	if rt.Type() != "argocd" {
+	if !rt.Kubernetes() {
 		return nil, nil
 	}
 	svc, ok := d.Store.Get(project)
 	if !ok || svc.Spec.Kubernetes == nil {
 		return nil, nil
 	}
-	m := &provider.Manifests{Kind: "helm", Files: map[string]string{}}
+	m := &provider.Manifests{Kind: provider.ManifestsHelm, Files: map[string]string{}}
 	dir := svc.Spec.Kubernetes.Helm
 	if dir == "" {
-		m.Kind, dir = "kustomize", svc.Spec.Kubernetes.Kustomize
+		m.Kind, dir = provider.ManifestsKustomize, svc.Spec.Kubernetes.Kustomize
 	}
 	dir = strings.Trim(path.Clean(dir), "/")
 	if dir == "" || dir == "." || strings.HasPrefix(dir, "..") {
@@ -311,7 +320,7 @@ func (d flows) repoDir(project, dir string) (map[string]string, error) {
 // dans la fiche du projet (spec.environments[].env). Les valeurs secret://
 // sont séparées des valeurs en clair et vérifiées : un projet ne lit que ses
 // propres secrets (apps/<projet>/…), jamais ceux de Symphony.
-func appEnv(store *catalogue.Store, project, env string) (plain map[string]string, secrets map[string]provider.SecretRef, err error) {
+func appEnv(store *catalogue.Store, secretType func(id string) string, project, env string) (plain map[string]string, secrets map[string]provider.SecretRef, err error) {
 	plain, secrets = map[string]string{}, map[string]provider.SecretRef{}
 	svc, ok := store.Get(project)
 	if !ok {
@@ -330,7 +339,7 @@ func appEnv(store *catalogue.Store, project, env string) (plain map[string]strin
 			if err != nil {
 				return nil, nil, fmt.Errorf("variable %s : %w", k, err)
 			}
-			if err := CheckAppSecret(project, ref); err != nil {
+			if err := checkAppSecret(project, ref, secretType); err != nil {
 				return nil, nil, fmt.Errorf("variable %s : %w", k, err)
 			}
 			secrets[k] = ref
@@ -358,14 +367,16 @@ func registryAuth(providers *provider.Registry, db *database.DB, projectName, im
 	return auth
 }
 
-// CheckAppSecret : une application ne lit que les secrets de son projet,
-// sous apps/<projet>/, et jamais l'environnement de Symphony (provider env)
-func CheckAppSecret(project string, ref provider.SecretRef) error {
-	if ref.Provider == "env" {
+// checkAppSecret : une application ne lit que les secrets de son projet,
+// sous apps/<projet>/, et jamais l'environnement de Symphony (un provider de
+// type env, quel que soit son id) ; secretType : le type d'un provider de
+// secrets
+func checkAppSecret(project string, ref provider.SecretRef, secretType func(id string) string) error {
+	if secretType(ref.Provider) == "env" {
 		return fmt.Errorf("%s : les variables d'environnement de Symphony ne sont pas accessibles aux applications", ref)
 	}
-	if !strings.HasPrefix(ref.Path, AppSecretsPrefix(project)+"/") {
-		return fmt.Errorf("%s : un projet ne lit que ses secrets, sous apps/%s/", ref, project)
+	if prefix := provider.AppSecretsPrefix(project) + "/"; !strings.HasPrefix(ref.Path, prefix) {
+		return fmt.Errorf("%s : un projet ne lit que ses secrets, sous %s", ref, prefix)
 	}
 	return nil
 }

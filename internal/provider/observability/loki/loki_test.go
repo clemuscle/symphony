@@ -25,7 +25,7 @@ func TestLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines, err := p.Logs(provider.LogQuery{Labels: map[string]string{"project": "api", "environment": "production"}, Errors: true, Contains: `a"b`})
+	lines, err := p.Logs(provider.LogQuery{Service: provider.Service{Project: "api", Environment: "production"}, Errors: true, Contains: `a"b`})
 	if err != nil {
 		t.Fatal(err)
 	}

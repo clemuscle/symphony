@@ -11,7 +11,6 @@ import (
 	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -83,12 +82,12 @@ func ListProjectSecrets(d *app.Deps) http.HandlerFunc {
 			respond(w, http.StatusOK, ProjectSecrets{Secrets: []provider.SecretInfo{}})
 			return
 		}
-		list, err := sp.ListSecrets(workflows.AppSecretsPrefix(proj.Name))
+		list, err := sp.ListSecrets(provider.AppSecretsPrefix(proj.Name))
 		if err != nil {
 			providerError(w, r, "liste des secrets", err)
 			return
 		}
-		respond(w, http.StatusOK, ProjectSecrets{Provider: sp.ID(), Prefix: workflows.AppSecretsPrefix(proj.Name), Secrets: list})
+		respond(w, http.StatusOK, ProjectSecrets{Provider: sp.ID(), Prefix: provider.AppSecretsPrefix(proj.Name), Secrets: list})
 	}
 }
 
@@ -125,7 +124,7 @@ func PutProjectSecret(d *app.Deps) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		path := workflows.AppSecretsPrefix(proj.Name) + "/" + secret
+		path := provider.AppSecretPath(proj.Name, secret)
 		if err := sp.PutSecret(path, req.Key, req.Value); err != nil {
 			providerError(w, r, "écriture du secret", err)
 			return
@@ -151,7 +150,7 @@ func DeleteProjectSecret(d *app.Deps) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		err := sp.DeleteSecret(workflows.AppSecretsPrefix(proj.Name)+"/"+secret, key)
+		err := sp.DeleteSecret(provider.AppSecretPath(proj.Name, secret), key)
 		if errors.Is(err, provider.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "secret introuvable : "+secret)
 			return

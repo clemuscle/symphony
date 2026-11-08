@@ -41,7 +41,7 @@ func TestSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := p.Signals(provider.SignalQuery{
-		Labels:     map[string]string{"project": "api", "environment": "staging"},
+		Service:    provider.Service{Project: "api", Environment: "staging"},
 		ErrorRatio: "custom({{selector}})",
 	})
 	if err != nil {

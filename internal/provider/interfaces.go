@@ -113,6 +113,10 @@ type RuntimeProvider interface {
 	// valeur) ; sinon Symphony les résout et les passe dans EnvVars. Un runtime
 	// qui écrit dans Git (argocd) ne doit jamais recevoir de valeur.
 	SecretRefs() bool
+	// Kubernetes : le runtime déploie sur Kubernetes, avec le chart Helm ou la
+	// base Kustomize d'une stack (DeployRequest.Manifests) et son infra
+	// (DeployRequest.Infra)
+	Kubernetes() bool
 	// Remove supprime les déploiements du projet, dans tous ses environnements,
 	// et tout ce qu'ils ont créé (conteneurs et images, ou Applications,
 	// ressources et manifests). Sans effet s'il n'y en a pas. La suppression
@@ -171,9 +175,14 @@ type InfraResource struct {
 
 // Manifests : les fichiers d'un chart Helm ou d'une base Kustomize
 type Manifests struct {
-	Kind  string            // "helm" ou "kustomize"
+	Kind  string            // ManifestsHelm ou ManifestsKustomize
 	Files map[string]string // chemin relatif au chart ou à la base → contenu
 }
+
+const (
+	ManifestsHelm      = "helm"
+	ManifestsKustomize = "kustomize"
+)
 
 type Deployment struct {
 	ID          string    `json:"id"`
@@ -243,12 +252,19 @@ type ObservabilityProvider interface {
 	Check() (string, error)
 }
 
-// SignalQuery : les séries d'un service (Labels : projet, environnement),
-// et les requêtes qui remplacent celles par convention (fiche du projet ;
-// {{selector}} y est remplacé par le sélecteur du service)
+// Service : le service dont on lit les séries ou les journaux (sélecteur par
+// convention : labels symphony_project et symphony_environment)
+type Service struct {
+	Project     string
+	Environment string // vide : tous
+}
+
+// SignalQuery : les séries d'un service, et les requêtes qui remplacent
+// celles par convention (fiche du projet ; {{selector}} y est remplacé par le
+// sélecteur du service)
 type SignalQuery struct {
-	Labels      map[string]string // project, environment
-	Selector    string            // remplace le sélecteur par convention
+	Service
+	Selector    string // remplace le sélecteur par convention
 	RequestRate string
 	ErrorRatio  string
 	LatencyP99  string
@@ -271,9 +287,9 @@ type SeriesPoint struct {
 	Value float64   `json:"value"`
 }
 
-// LogQuery : les journaux d'un service (Labels : projet, environnement)
+// LogQuery : les journaux d'un service
 type LogQuery struct {
-	Labels   map[string]string
+	Service
 	Selector string        // remplace le sélecteur par convention (fiche)
 	Contains string        // texte cherché, vide : tout
 	Errors   bool          // lignes d'erreur seulement

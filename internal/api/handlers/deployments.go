@@ -139,11 +139,7 @@ func needsApproval(r *http.Request, env environments.Environment, proj *database
 	if !env.NeedsApproval() {
 		return false
 	}
-	team := ""
-	if proj != nil {
-		team = proj.Team
-	}
-	return !auth.CanApprove(auth.UserFrom(r.Context()), team)
+	return !auth.CanApprove(auth.UserFrom(r.Context()), proj.Team)
 }
 
 // envNames : les environnements, pour les messages d'erreur
@@ -164,7 +160,9 @@ func StopDeployment(d *app.Deps) http.HandlerFunc {
 			return
 		}
 
-		db.UpdateDeploymentStatus(id, database.ReleaseStopped)
+		if err := db.UpdateDeploymentStatus(id, database.ReleaseStopped); err != nil {
+			slog.Warn("historique des déploiements", "deployment", id, "error", err)
+		}
 		audit(db, r, "stop_deployment", id, nil)
 		respond(w, http.StatusOK, map[string]string{"status": provider.DeploymentStopped, "id": id})
 	}
@@ -186,7 +184,9 @@ func RestartDeployment(d *app.Deps) http.HandlerFunc {
 		}
 
 		audit(db, r, "restart_deployment", id, nil)
-		db.UpdateDeploymentStatus(id, database.ReleaseRunning)
+		if err := db.UpdateDeploymentStatus(id, database.ReleaseRunning); err != nil {
+			slog.Warn("historique des déploiements", "deployment", id, "error", err)
+		}
 		respond(w, http.StatusOK, map[string]string{"status": "restarted", "id": id})
 	}
 }

@@ -3,6 +3,7 @@ package workflows
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 
 	"github.com/clemuscle/symphony/internal/database"
@@ -16,11 +17,14 @@ import (
 // describeDeploy : « <projet> en <env> » et l'image, lus dans le résultat
 // « target » de la tâche
 func describeDeploy(t database.Task) (where string, target DeployTarget) {
-	var result struct {
-		Target DeployTarget `json:"target"`
+	var result map[string]json.RawMessage
+	err := json.Unmarshal(t.Result, &result)
+	if raw := result[ResultTarget]; err == nil && raw != nil {
+		err = json.Unmarshal(raw, &target)
 	}
-	_ = json.Unmarshal(t.Result, &result)
-	target = result.Target
+	if err != nil && len(t.Result) > 0 {
+		slog.Warn("notification : cible du déploiement illisible", "task", t.ID, "error", err)
+	}
 	where = t.Resource
 	if target.Environment != "" {
 		where += " en " + target.Environment

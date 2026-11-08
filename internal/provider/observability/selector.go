@@ -14,11 +14,11 @@ import (
 	"github.com/clemuscle/symphony/internal/provider"
 )
 
-// Selector : le sélecteur par convention d'un service (labels project et
-// environment de la requête), sans accolades, commun à PromQL et LogQL
-func Selector(labels map[string]string) string {
-	pairs := map[string]string{provider.SeriesProjectLabel: labels["project"]}
-	if env := labels["environment"]; env != "" {
+// Selector : le sélecteur par convention du service s, sans accolades,
+// commun à PromQL et LogQL
+func Selector(s provider.Service) string {
+	pairs := map[string]string{provider.SeriesProjectLabel: s.Project}
+	if env := s.Environment; env != "" {
 		pairs[provider.SeriesEnvLabel] = env
 	}
 	keys := make([]string, 0, len(pairs))

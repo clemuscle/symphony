@@ -90,7 +90,7 @@ func sloStatus(slo catalogue.SLO, s *provider.Signals) *SLOStatus {
 
 // signalQuery : la requête d'un service, avec les requêtes de sa fiche
 func signalQuery(project, env string, svc catalogue.Service, ok bool) provider.SignalQuery {
-	q := provider.SignalQuery{Labels: map[string]string{"project": project, "environment": env}}
+	q := provider.SignalQuery{Service: provider.Service{Project: project, Environment: env}}
 	if ok {
 		a := svc.Metadata.Annotations
 		q.Selector = a[gitops.AnnotationPromSelector]
@@ -141,8 +141,8 @@ func signals(providers *provider.Registry, id string, q provider.SignalQuery, r 
 			return s, ""
 		}
 	}
-	slog.Warn("métriques d'un service", "provider", id, "project", q.Labels["project"],
-		"environment", q.Labels["environment"], "error", err, "request_id", middleware.GetReqID(r.Context()))
+	slog.Warn("métriques d'un service", "provider", id, "project", q.Project,
+		"environment", q.Environment, "error", err, "request_id", middleware.GetReqID(r.Context()))
 	return nil, "métriques indisponibles (" + id + ") : détail dans les logs de Symphony, requête " + middleware.GetReqID(r.Context())
 }
 
@@ -176,7 +176,7 @@ func ProjectLogs(d *app.Deps) http.HandlerFunc {
 			return
 		}
 		lq := provider.LogQuery{
-			Labels:   map[string]string{"project": name, "environment": env},
+			Service:  provider.Service{Project: name, Environment: env},
 			Errors:   q.Get("errors") == "true",
 			Contains: q.Get("q"),
 		}
@@ -191,13 +191,8 @@ func ProjectLogs(d *app.Deps) http.HandlerFunc {
 			}
 			lq.Since = d
 		}
-		if l := q.Get("limit"); l != "" {
-			n, err := strconv.Atoi(l)
-			if err != nil || n <= 0 || n > 1000 {
-				respondError(w, http.StatusBadRequest, "limit invalide (1 à 1000)")
-				return
-			}
-			lq.Limit = n
+		if lq.Limit, ok = queryLimit(w, r, 0, 1000); !ok {
+			return
 		}
 		lp, err := providers.Observability(id)
 		if err != nil {
