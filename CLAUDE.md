@@ -59,8 +59,8 @@ SYMPHONY_TEST_DOCKER_TLS=tcp://127.0.0.1:22376 SYMPHONY_TEST_DOCKER_CERTS=<certs
   (l'annuaire : ids, types, forges), `names.go` (noms DNS, labels), `image.go` (tags),
   `secretref.go`, `check.go`, une implémentation par dossier (`scm/`, `ci/`, `registry/`,
   `runtime/`, `secrets/`, `identity/`, `notifications/`, `observability/`), `forge/` (client
-  de l'API de chaque forge, partagé par son SCM, son CI et son registry, et ses webhooks
-  entrants : `forge.Hooks`), et `instrumented/` qui les enveloppe pour `/metrics` et retient
+  de l'API de chaque forge, partagé par son SCM, son CI et son registry : `Call`, `Get`,
+  `List` ; et ses webhooks entrants : `forge.Hooks`), et `instrumented/` qui les enveloppe pour `/metrics` et retient
   leur dernier appel.
 - `internal/api` : toutes les routes dans `server.go`, un fichier de handlers par domaine ;
   un handler valide la requête puis `submit` (202). Cible d'un déploiement :
@@ -69,8 +69,10 @@ SYMPHONY_TEST_DOCKER_TLS=tcp://127.0.0.1:22376 SYMPHONY_TEST_DOCKER_CERTS=<certs
   `handlers/admin.go` (`AdminStatus`, `CheckProviders`).
 - `internal/workflows` : les types de tâches (`Register`) et leurs étapes (`create.go`,
   `deploy.go`, `delete.go`, `action.go`), leurs paramètres (`CreateParams`,
-  `DeployParams`…) et les notifications des équipes (`notify.go`) ; une étape reçoit ses
-  paramètres décodés (`tasks.WithParams`).
+  `DeployParams`…), les règles de promotion et de retour arrière (`rules.go`,
+  `Refusal` → 409/404) et les notifications des équipes (`notify.go`, hooks du moteur) ;
+  une étape reçoit ses paramètres décodés (`tasks.WithParams`). Adaptateurs base ↔ gitops :
+  `internal/app/stores.go`.
 - `internal/tasks` (moteur de tâches, attente de pipelines ou d'une approbation
   (`Decide`), `Hub` SSE), `internal/notify` (canaux des équipes), `internal/auth` (OIDC
   en Backend-for-Frontend, rôles, CSRF), `internal/gitops` (`Syncer` des fiches
@@ -173,7 +175,8 @@ SYMPHONY_TEST_DOCKER_TLS=tcp://127.0.0.1:22376 SYMPHONY_TEST_DOCKER_CERTS=<certs
   peut refuser sa propre demande. Chaque déploiement écrit sa version dans l'historique
   (`deployments`, statut mis à jour par `waitRunning`).
 - Variables d'une appli : fiche (`spec.environments[].env`), jamais la demande. Secrets
-  limités à `apps/<projet>/` (`workflows.CheckAppSecret`), jamais `secret://env/…`. Un runtime qui
+  limités à `apps/<projet>/` (`provider.AppSecretsPrefix`, vérifié par `checkAppSecret` dans
+  `workflows/deploy.go`), jamais un provider de secrets de type `env` (quel que soit son id). Un runtime qui
   écrit dans Git (`SecretRefs()` vrai) ne reçoit que des références ; les autres reçoivent
   des valeurs résolues au déploiement, jamais enregistrées.
 - Secrets en self-service (`handlers/secrets.go`, section `app_secrets`) : toujours sous

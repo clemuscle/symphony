@@ -16,7 +16,15 @@ image `ghcr.io/clemuscle/symphony:X.Y`.
 - Le runtime Docker renvoie les statuts communs (`deploying`, `running`, `stopped`,
   `error`) au lieu de l'état brut du conteneur (`exited`…).
 
+### Modifié (API)
+- `GET /api/v1/providers` renvoie, par section, `{id, type, platform, default}` au lieu
+  d'une liste d'ids ; chaque projet porte `platform` et `links` (repo, pipelines, fiche).
+- `POST /api/v1/sync` répond une fois les fiches et les stacks relues.
+- `?limit=` invalide : 400 (il était ignoré sur certaines routes).
+
 ### Corrigé
+- Sécurité : une appli pouvait lire l'environnement de Symphony par un provider de
+  secrets de type `env` déclaré sous un autre id que `env` ; la règle porte sur le type.
 - `spec.system` d'une fiche fournie par une stack se perdait à la création du projet.
 - Une erreur de la base sur la santé d'un projet répondait 404 au lieu de 500.
 - Front : « Créer le projet » restait bloqué sans stack sélectionnée ; une API injoignable
