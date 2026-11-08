@@ -107,7 +107,7 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 		WebURL:        proj.WebURL,
 		HTTPCloneURL:  proj.HTTPURLToRepo,
 		SSHCloneURL:   proj.SSHURLToRepo,
-		DefaultBranch: "main",
+		DefaultBranch: provider.DefaultBranch,
 	}, nil
 }
 

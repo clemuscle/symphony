@@ -83,7 +83,7 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 		WebURL:        repo.HTMLURL,
 		HTTPCloneURL:  repo.CloneURL,
 		SSHCloneURL:   repo.SSHURL,
-		DefaultBranch: cmp.Or(repo.DefaultBranch, "main"),
+		DefaultBranch: cmp.Or(repo.DefaultBranch, provider.DefaultBranch),
 	}, nil
 }
 

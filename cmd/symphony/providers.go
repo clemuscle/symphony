@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,7 +42,16 @@ type providerType struct {
 
 // observedBy : clés de chaque runtime qui désignent ses providers
 // d'observabilité (lues par l'API, pas par le runtime)
-var observedBy = []string{"metrics", "logs"}
+var observedBy = []string{keyMetrics, keyLogs}
+
+const (
+	keyMetrics = "metrics" // un provider prometheus
+	keyLogs    = "logs"    // un provider loki
+)
+
+// traefikKeys : clés d'un runtime docker dont les services passent par le
+// Traefik de l'hôte ; les autres n'ont de sens qu'avec traefik_domain
+var traefikKeys = []string{"traefik_network", "traefik_entrypoints", "traefik_tls", "traefik_certresolver", "traefik_port"}
 
 // providerTypes : les types connus, par section
 var providerTypes = map[string]map[string]providerType{
@@ -113,9 +123,8 @@ var providerTypes = map[string]map[string]providerType{
 	},
 	provider.KindRuntime: {
 		"docker": {
-			optional: append([]string{"socket", "health_timeout", "tls_ca", "tls_cert", "tls_key", "public_host",
-				"traefik_domain", "traefik_network", "traefik_entrypoints", "traefik_tls", "traefik_certresolver", "traefik_port"},
-				observedBy...),
+			optional: slices.Concat([]string{"socket", "health_timeout", "tls_ca", "tls_cert", "tls_key", "public_host",
+				"traefik_domain"}, traefikKeys, observedBy),
 			build: func(def config.ProviderDef, b *builder) error {
 				rt, err := newDocker(def)
 				if err == nil {
@@ -296,7 +305,7 @@ func newDocker(def config.ProviderDef) (*dockerrt.Provider, error) {
 			opts.Traefik.Port = port
 		}
 	} else {
-		for _, k := range []string{"traefik_network", "traefik_entrypoints", "traefik_tls", "traefik_certresolver", "traefik_port"} {
+		for _, k := range traefikKeys {
 			if c[k] != "" {
 				return nil, errors.New("traefik_domain requis avec les autres clés traefik_")
 			}

@@ -57,19 +57,28 @@ type loginState struct {
 	Redirect string `json:"redirect"`
 }
 
+// ValidateRoles : la section auth.roles donne des droits à quelqu'un, avec des
+// rôles connus
+func ValidateRoles(roleGroups map[string][]string) error {
+	if len(roleGroups) == 0 {
+		return errors.New("auth.roles requis : personne n'aurait de droits")
+	}
+	if _, err := NewRoleMapper(roleGroups); err != nil {
+		return fmt.Errorf("auth.roles : %w", err)
+	}
+	return nil
+}
+
 // NewAuthenticator valide les réglages OIDC du provider d'identité et les
 // rôles (rôle → groupes) ; la découverte OIDC viendra plus tard
 func NewAuthenticator(cfg provider.OIDCSettings, roleGroups map[string][]string, codec *Codec) (*Authenticator, error) {
 	if cfg.Issuer == "" || cfg.ClientID == "" {
 		return nil, errors.New("issuer et client_id requis")
 	}
-	if len(roleGroups) == 0 {
-		return nil, errors.New("auth.roles requis : personne n'aurait de droits")
+	if err := ValidateRoles(roleGroups); err != nil {
+		return nil, err
 	}
-	roles, err := NewRoleMapper(roleGroups)
-	if err != nil {
-		return nil, fmt.Errorf("auth.roles: %w", err)
-	}
+	roles, _ := NewRoleMapper(roleGroups) // vérifié par ValidateRoles
 	if cfg.GroupsClaim == "" {
 		cfg.GroupsClaim = "groups"
 	}
@@ -97,7 +106,9 @@ func (a *Authenticator) discover(ctx context.Context) (*oidc.Provider, *oidc.IDT
 	var meta struct {
 		EndSession string `json:"end_session_endpoint"`
 	}
-	p.Claims(&meta)
+	if err := p.Claims(&meta); err != nil {
+		slog.Warn("découverte OIDC : métadonnées illisibles, déconnexion chez l'IdP désactivée", "error", err)
+	}
 	a.provider = p
 	a.verifier = p.Verifier(&oidc.Config{ClientID: a.cfg.ClientID})
 	a.endSession = meta.EndSession

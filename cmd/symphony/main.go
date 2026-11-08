@@ -45,7 +45,7 @@ func main() {
 	}
 
 	// Charger la config : bootstrap local, puis repo Git s'il en désigne un
-	source, err := newConfigSource(getEnv("SYMPHONY_CONFIG", "symphony.yaml"))
+	source, err := newConfigSource(getEnv("SYMPHONY_CONFIG", defaultConfigFile))
 	if err != nil {
 		slog.Error("chargement config", "error", err)
 		os.Exit(1)
@@ -103,16 +103,15 @@ func main() {
 
 	// Catalogue : la fiche de chaque projet, lue dans son repo
 	store := catalogue.NewStore()
-	syncer := gitops.NewSyncer(providers, store, projectRefs(db), settings.CatalogueFile)
+	syncer := gitops.NewSyncer(providers, store, projectRefs(db), "")
 
 	// Découverte des services existants : les repos des groupes scannés qui
 	// ont une fiche deviennent des projets
 	discoverer := gitops.NewDiscoverer(providers, handlers.DiscoveryStore{DB: db, Providers: providers}, syncer.File, func() { go syncer.ForceSync() })
 	discoverer.Teams = directoryTeams(providers, security)
-	discoverer.SetSettings(settings.Discovery)
 
 	// Stacks : repo du client, rechargé périodiquement, et catalogue officiel
-	stackLoader := gitops.NewStackLoader(providers, officialstacks.FS(), settings.Stacks)
+	stackLoader := gitops.NewStackLoader(providers, officialstacks.FS(), gitops.StackSource{})
 
 	watcher := &configWatcher{
 		source:      source,
@@ -125,7 +124,7 @@ func main() {
 		interval:    15 * time.Second,
 		resubscribe: resubscribeWebhooks(db, providers),
 	}
-	watcher.install(raw, cfg, c, true)
+	watcher.install(raw, cfg, c) // réglages des composants avant leur démarrage
 	logProviders("providers enregistrés", providers)
 
 	deps := &app.Deps{

@@ -57,7 +57,7 @@ func newConfigSource(path string) (*configSource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap %s : %w", path, err)
 	}
-	repo, branch, file := src.Repo, orDefault(src.Branch, defaultBranch), orDefault(src.Path, "symphony.yaml")
+	repo, branch, file := src.Repo, orDefault(src.Branch, provider.DefaultBranch), orDefault(src.Path, defaultConfigFile)
 	return &configSource{
 		desc:  []any{"bootstrap", path, "repo", repo, "branch", branch, "path", file},
 		label: fmt.Sprintf("%s:%s (branche %s)", repo, file, branch),
@@ -89,21 +89,26 @@ func bootstrapConfig(local *config.Config) (*config.Config, error) {
 	}}, nil
 }
 
-// load lit et décode la configuration. raw (le contenu lu) est renvoyé même
-// si elle est invalide, pour ne la signaler qu'une fois.
-func (s *configSource) load() (cfg *config.Config, raw []byte, err error) {
-	raw, err = s.read()
+// load lit et décode la configuration
+func (s *configSource) load() (*config.Config, []byte, error) {
+	raw, err := s.read()
 	if err != nil {
 		return nil, nil, err
 	}
-	cfg, err = config.Parse(raw)
+	cfg, err := parse(raw)
+	return cfg, raw, err
+}
+
+// parse décode une configuration lue (pas un bootstrap)
+func parse(raw []byte) (*config.Config, error) {
+	cfg, err := config.Parse(raw)
 	if err != nil {
-		return nil, raw, err
+		return nil, err
 	}
 	if cfg.ConfigSource != nil {
-		return nil, raw, errors.New("config_source n'est autorisé que dans le bootstrap local")
+		return nil, errors.New("config_source n'est autorisé que dans le bootstrap local")
 	}
-	return cfg, raw, nil
+	return cfg, nil
 }
 
 // logProviders journalise les providers en place, par section
@@ -155,15 +160,13 @@ func (w *configWatcher) updateStatus(f func(*config.Status)) {
 }
 
 // install met en place une configuration compilée (raw, son contenu) :
-// providers, réglages, puis ce qui en dépend. Au démarrage (first), rien
-// n'est encore à recharger.
-func (w *configWatcher) install(raw []byte, cfg *config.Config, c *compiled, first bool) {
-	var old *webhook.Settings
-	if !first {
-		old = w.live.Get().Webhooks
-	}
+// providers, réglages, et ceux des composants qui en dépendent
+func (w *configWatcher) install(raw []byte, cfg *config.Config, c *compiled) {
 	w.providers.Replace(c.providers)
 	w.live.Set(c.settings)
+	w.syncer.SetFile(c.settings.CatalogueFile)
+	w.discovery.SetSettings(c.settings.Discovery)
+	w.stacks.SetSource(c.settings.Stacks)
 	w.fingerprint = c.fingerprint
 	w.last = raw
 	w.updateStatus(func(s *config.Status) {
@@ -175,28 +178,23 @@ func (w *configWatcher) install(raw []byte, cfg *config.Config, c *compiled, fir
 		s.Types = cfg.ProviderTypes()
 		s.Warnings = c.warnings
 	})
-	if first {
-		return
-	}
-	hooks := c.settings.Webhooks
-	if hooks.Enabled() && (old.URL != hooks.URL || old.Secret != hooks.Secret) && w.resubscribe != nil {
-		go w.resubscribe(hooks)
-	}
-	w.syncer.SetFile(c.settings.CatalogueFile)
-	w.discovery.SetSettings(c.settings.Discovery)
-	w.stacks.SetSource(c.settings.Stacks)
-	logProviders("configuration rechargée", w.providers)
-	go w.syncer.ForceSync()
-	go w.stacks.Reload()
 }
 
-// apply compile cfg et la met en place
+// apply compile cfg, la met en place, puis relit ce qui en dépend :
+// catalogue, stacks, et abonnements des repos si les webhooks ont changé
 func (w *configWatcher) apply(raw []byte, cfg *config.Config) error {
 	c, err := compile(cfg, w.codec)
 	if err != nil {
 		return err
 	}
-	w.install(raw, cfg, c, false)
+	old := w.live.Get().Webhooks
+	w.install(raw, cfg, c)
+	logProviders("configuration rechargée", w.providers)
+	if hooks := c.settings.Webhooks; hooks.Enabled() && *hooks != *old {
+		go w.resubscribe(hooks)
+	}
+	go w.syncer.ForceSync()
+	go w.stacks.Reload()
 	return nil
 }
 
@@ -208,15 +206,15 @@ func (w *configWatcher) Start() {
 }
 
 func (w *configWatcher) check() {
-	cfg, raw, err := w.source.load()
+	raw, err := w.source.read()
 	w.updateStatus(func(s *config.Status) {
 		s.CheckedAt = time.Now()
 		s.ReadError = ""
-		if raw == nil {
+		if err != nil {
 			s.ReadError = err.Error()
 		}
 	})
-	if raw == nil {
+	if err != nil {
 		// Lecture impossible (GitLab injoignable…) : on réessaiera
 		metrics.Reload("config", "error")
 		if err.Error() != w.lastErr {
@@ -227,6 +225,7 @@ func (w *configWatcher) check() {
 	}
 	w.lastErr = ""
 
+	cfg, err := parse(raw)
 	if !bytes.Equal(raw, w.last) {
 		if err == nil {
 			err = w.apply(raw, cfg)
@@ -255,7 +254,11 @@ func (w *configWatcher) check() {
 // si l'un d'eux a changé dans son provider (rotation), elle est réappliquée.
 // Les providers de secrets en place servent à la relecture.
 func (w *configWatcher) checkSecrets(raw []byte, cfg *config.Config) {
-	fp, err := fingerprint(cfg, w.providers.Secrets)
+	resolved, err := resolveConfig(cfg, w.providers.Secrets, nil)
+	var fp string
+	if err == nil {
+		fp, err = fingerprint(resolved)
+	}
 	w.updateStatus(func(s *config.Status) {
 		s.SecretsError = ""
 		if err != nil {

@@ -15,14 +15,15 @@ func buildAppSecrets(cfg *config.Config, dir provider.Directory) (string, error)
 		return "", nil
 	}
 	id := cfg.AppSecrets.Provider
-	switch {
-	case id == "":
+	if id == "" {
 		return "", errors.New("provider requis (id d'un provider de secrets inscriptible, ex. vault)")
-	case id == envSecretsID:
-		return "", errors.New("provider : env se lit seulement, et une appli ne lit jamais l'environnement de Symphony")
 	}
-	if _, err := dir.Lookup(provider.KindSecrets, id); err != nil {
+	info, err := dir.Lookup(provider.KindSecrets, id)
+	switch {
+	case err != nil:
 		return "", fmt.Errorf("provider %q absent de providers.secrets", id)
+	case info.Type == "env":
+		return "", errors.New("provider : un provider env se lit seulement, et une appli ne lit jamais l'environnement de Symphony")
 	}
 	return id, nil
 }

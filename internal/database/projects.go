@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/clemuscle/symphony/internal/provider"
 	"log/slog"
 	"time"
 )
@@ -40,10 +41,6 @@ type Project struct {
 	Deleting bool `json:"deleting,omitempty"`
 }
 
-// DefaultBranch : branche d'un projet dont la base ne connaît pas la branche
-// (projets antérieurs à la migration 006)
-const DefaultBranch = "main"
-
 func (db *DB) CreateProject(p *Project) error {
 	params, err := jsonParams(p.StackParameters)
 	if err != nil {
@@ -60,7 +57,7 @@ func (db *DB) CreateProject(p *Project) error {
 		p.Name, p.Description, p.Language, p.Type, p.Port, p.Namespace,
 		p.SCMProvider, p.CIProvider, p.RegProvider, p.RTProvider,
 		p.RepoPath, p.RepoURL, p.RegistryURL, p.Stack, params, p.CreatedBy, p.Team,
-		cmp.Or(p.Branch, DefaultBranch), p.DiscoveredFrom,
+		cmp.Or(p.Branch, provider.DefaultBranch), p.DiscoveredFrom,
 	).Scan(&p.ID, &p.CreatedAt)
 }
 
@@ -71,7 +68,7 @@ func (db *DB) UpdateDiscoveredProject(p *Project) error {
 		UPDATE projects SET team=$2, description=$3, language=$4, type=$5, port=$6, branch=$7,
 		       repo_url=$8, ci_provider=$9, reg_provider=$10, updated_at=NOW()
 		WHERE name=$1 AND discovered_from <> ''`,
-		p.Name, p.Team, p.Description, p.Language, p.Type, p.Port, cmp.Or(p.Branch, DefaultBranch),
+		p.Name, p.Team, p.Description, p.Language, p.Type, p.Port, cmp.Or(p.Branch, provider.DefaultBranch),
 		p.RepoURL, p.CIProvider, p.RegProvider)
 	return err
 }

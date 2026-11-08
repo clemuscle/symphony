@@ -35,6 +35,10 @@ const DefaultPort = 8080
 // dans la syntaxe de chaque outil. Prometheus et Loki renomment les labels
 // des pods Kubernetes (symphony/project → symphony_project) : leurs séries
 // et leurs flux portent les noms Series*.
+// DefaultBranch : branche des repos que Symphony crée ou lit sans en savoir
+// plus (projet, configuration, stacks)
+const DefaultBranch = "main"
+
 const (
 	DockerManagedLabel = "symphony" // "true" sur tout conteneur créé par Symphony
 	DockerProjectLabel = "symphony.project"

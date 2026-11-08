@@ -61,7 +61,7 @@ func compile(cfg *config.Config, codec *auth.Codec) (*compiled, error) {
 	if settings.Webhooks, err = buildWebhooks(resolved); err != nil {
 		return nil, err
 	}
-	fp, err := fingerprint(cfg, providers.Secrets)
+	fp, err := fingerprint(resolved)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func checkAuth(cfg *config.Config, dir provider.Directory) error {
 	if cfg.Auth == nil {
 		return nil
 	}
-	if _, err := auth.NewRoleMapper(cfg.Auth.Roles); err != nil {
+	if err := auth.ValidateRoles(cfg.Auth.Roles); err != nil {
 		return err
 	}
 	_, err := dir.Lookup(provider.KindIdentity, cfg.Auth.Identity)
@@ -203,7 +203,7 @@ func checkWebhooks(cfg *config.Config) error {
 // templates), avec leurs défauts, et ce que l'admin doit corriger. Une stack
 // officielle inconnue est une erreur : la configuration est refusée.
 func stacksSource(cfg *config.Config) (gitops.StackSource, []string, error) {
-	legacy := gitops.StackSource{Repo: "root/symphony-templates", Branch: defaultBranch, Path: "templates"}
+	legacy := gitops.StackSource{Repo: "root/symphony-templates", Branch: provider.DefaultBranch, Path: "templates"}
 	switch {
 	case cfg.Stacks != nil && cfg.Templates != nil:
 		return gitops.StackSource{}, nil, fmt.Errorf("stacks et templates (son ancien nom) : n'en garder qu'une")
@@ -220,7 +220,7 @@ func stacksSource(cfg *config.Config) (gitops.StackSource, []string, error) {
 	}
 	src := gitops.StackSource{
 		Repo:     cfg.Stacks.Repo,
-		Branch:   orDefault(cfg.Stacks.Branch, defaultBranch),
+		Branch:   orDefault(cfg.Stacks.Branch, provider.DefaultBranch),
 		Path:     orDefault(cfg.Stacks.Path, "stacks"),
 		Official: cfg.Stacks.Official,
 	}
@@ -237,8 +237,8 @@ func stacksSource(cfg *config.Config) (gitops.StackSource, []string, error) {
 	return src, warnings, nil
 }
 
-// defaultBranch : branche des repos de la configuration (stacks, config_source)
-const defaultBranch = "main"
+// defaultConfigFile : la configuration, en local (bootstrap) ou dans son repo
+const defaultConfigFile = "symphony.yaml"
 
 // ─── 3. Providers ───────────────────────────────────────────────────────────
 
@@ -250,7 +250,7 @@ const defaultBranch = "main"
 // vérifiés puis remplacés par un substitut qui ne lit rien : une valeur
 // secrète est alors inconnue, et un provider qui ne se construit pas faute de
 // la connaître est signalé (unverifiable) au lieu d'être refusé.
-func build(cfg *config.Config, offline bool) (reg *provider.Registry, resolved *config.Config, unverifiable []string, err error) {
+func build(cfg *config.Config, offline bool) (reg *provider.Registry, resolved *config.Config, unverifiable []unverified, err error) {
 	reg = provider.NewRegistry()
 	if offline {
 		reg.RegisterSecrets(offlineSecrets{envSecretsID, "env"}, false)
@@ -258,47 +258,29 @@ func build(cfg *config.Config, offline bool) (reg *provider.Registry, resolved *
 		reg.RegisterSecrets(instrumented.Secrets(envsecrets.New(envSecretsID)), false)
 	}
 	b := &builder{reg: reg, scms: map[string]config.ProviderDef{}}
-	out := *cfg
-	var errs []error
-	for _, sec := range out.Providers.Sections() {
-		done := make([]config.ProviderDef, 0, len(*sec.Defs))
-		for _, def := range *sec.Defs {
-			r, err := resolveDef(def, reg.Secrets)
-			if err != nil {
-				// Référence mal formée ou provider de secrets absent : hors
-				// ligne aussi, c'est une erreur
-				errs = append(errs, fmt.Errorf("providers.%s %s : %w", sec.Kind, def.ID, err))
-				continue
-			}
-			if sec.Kind == provider.KindSCM {
-				b.scms[r.ID] = r
-			}
-			err = providerTypes[sec.Kind][r.Type].build(r, b)
-			switch {
-			case err != nil && offline && hasSecretRef(def):
-				unverifiable = append(unverifiable, fmt.Sprintf("providers.%s %s", sec.Kind, def.ID))
-			case err != nil:
-				errs = append(errs, fmt.Errorf("providers.%s %s : %w", sec.Kind, def.ID, err))
-			}
-			if offline && sec.Kind == provider.KindSecrets {
-				reg.RegisterSecrets(offlineSecrets{def.ID, def.Type}, def.Default)
-			}
-			done = append(done, r)
+	resolved, err = resolveConfig(cfg, reg.Secrets, func(kind string, def, r config.ProviderDef) error {
+		if kind == provider.KindSCM {
+			b.scms[r.ID] = r
 		}
-		*sec.Defs = done
-	}
-	if err := errors.Join(errs...); err != nil {
+		err := providerTypes[kind][r.Type].build(r, b)
+		if offline && kind == provider.KindSecrets {
+			reg.RegisterSecrets(offlineSecrets{def.ID, def.Type}, def.Default)
+		}
+		if err != nil && offline && hasSecretRef(def) {
+			unverifiable = append(unverifiable, unverified{kind, def.ID})
+			return nil
+		}
+		return err
+	})
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	if cfg.Webhooks != nil {
-		w := *cfg.Webhooks
-		if w.Secret, err = provider.ResolveSecret(w.Secret, reg.Secrets); err != nil {
-			return nil, nil, nil, fmt.Errorf("webhooks.secret : %w", err)
-		}
-		out.Webhooks = &w
-	}
-	return reg, &out, unverifiable, nil
+	return reg, resolved, unverifiable, nil
 }
+
+// unverified : un provider que symphony validate n'a pas pu construire faute
+// de connaître la valeur d'un secret
+type unverified struct{ kind, id string }
 
 // buildPolicy construit l'authentification et le CORS de la configuration
 // (résolue) : connexion par le provider identity auth.identity (défaut : celui

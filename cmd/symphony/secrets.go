@@ -1,8 +1,7 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/clemuscle/symphony/internal/config"
@@ -14,19 +13,25 @@ import (
 const envSecretsID = "env"
 
 // resolveConfig renvoie une copie de cfg où chaque référence secret:// des
-// providers et des webhooks est remplacée par le secret. La moindre
-// référence introuvable fait échouer l'ensemble : une configuration à moitié
-// résolue retirerait des providers qui marchaient.
-func resolveConfig(cfg *config.Config, lookup provider.SecretLookup) (*config.Config, error) {
+// providers et des webhooks est remplacée par le secret, section après
+// section (provider.Kinds). visit (facultatif) reçoit chaque définition,
+// telle quelle et résolue : build y construit le provider, et lookup voit les providers de
+// secrets déjà construits. Toutes les erreurs sont rendues ensemble : une
+// configuration à moitié résolue retirerait des providers qui marchaient.
+func resolveConfig(cfg *config.Config, lookup provider.SecretLookup, visit func(kind string, def, resolved config.ProviderDef) error) (*config.Config, error) {
 	out := *cfg
+	var errs []error
 	for _, sec := range out.Providers.Sections() {
-		resolved := make([]config.ProviderDef, len(*sec.Defs))
-		for i, def := range *sec.Defs {
+		resolved := make([]config.ProviderDef, 0, len(*sec.Defs))
+		for _, def := range *sec.Defs {
 			r, err := resolveDef(def, lookup)
-			if err != nil {
-				return nil, fmt.Errorf("providers.%s %s : %w", sec.Kind, def.ID, err)
+			if err == nil && visit != nil {
+				err = visit(sec.Kind, def, r)
 			}
-			resolved[i] = r
+			if err != nil {
+				errs = append(errs, fmt.Errorf("providers.%s %s : %w", sec.Kind, def.ID, err))
+			}
+			resolved = append(resolved, r)
 		}
 		*sec.Defs = resolved
 	}
@@ -34,10 +39,13 @@ func resolveConfig(cfg *config.Config, lookup provider.SecretLookup) (*config.Co
 		w := *cfg.Webhooks
 		s, err := provider.ResolveSecret(w.Secret, lookup)
 		if err != nil {
-			return nil, fmt.Errorf("webhooks.secret : %w", err)
+			errs = append(errs, fmt.Errorf("webhooks.secret : %w", err))
 		}
 		w.Secret = s
 		out.Webhooks = &w
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
 	}
 	return &out, nil
 }
@@ -66,20 +74,14 @@ func hasSecretRef(def config.ProviderDef) bool {
 	return false
 }
 
-// fingerprint résume la configuration cfg, secrets lus par lookup : il
-// change quand un secret change dans son provider (rotation), alors que le
-// fichier, lui, est le même
-func fingerprint(cfg *config.Config, lookup provider.SecretLookup) (string, error) {
-	resolved, err := resolveConfig(cfg, lookup)
-	if err != nil {
-		return "", err
-	}
+// fingerprint résume une configuration résolue : il change quand un secret
+// change dans son provider (rotation), alors que le fichier, lui, est le même
+func fingerprint(resolved *config.Config) (string, error) {
 	data, err := yaml.Marshal(resolved)
 	if err != nil {
 		return "", fmt.Errorf("empreinte de la configuration : %w", err)
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])[:12], nil
+	return config.Revision(data), nil
 }
 
 // offlineSecrets : un provider de secrets qui ne lit rien (symphony

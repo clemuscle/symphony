@@ -103,7 +103,7 @@ func (s forgeSCM) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, er
 	}
 	s.f.files[path] = map[string]string{}
 	return &provider.Repo{ID: path, Name: req.Name, Path: path, WebURL: "http://forge/" + path,
-		HTTPCloneURL: "http://forge/" + path + ".git", DefaultBranch: "main"}, nil
+		HTTPCloneURL: "http://forge/" + path + ".git", DefaultBranch: provider.DefaultBranch}, nil
 }
 
 func (s forgeSCM) PushFile(repo, _, path, content, _ string) error {
@@ -139,7 +139,7 @@ func (s forgeSCM) ListGroupRepos(group string) ([]provider.Repo, error) {
 	for _, r := range s.f.Repos() {
 		if strings.HasPrefix(r, group+"/") {
 			out = append(out, provider.Repo{ID: r, Name: r[strings.LastIndex(r, "/")+1:], Path: r,
-				WebURL: "http://forge/" + r, DefaultBranch: "main"})
+				WebURL: "http://forge/" + r, DefaultBranch: provider.DefaultBranch})
 		}
 	}
 	if len(out) == 0 {

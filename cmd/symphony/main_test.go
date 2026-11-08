@@ -123,7 +123,7 @@ func newTestWatcher(t *testing.T, source *configSource, cfg *config.Config, raw 
 		stacks:    gitops.NewStackLoader(providers, nil, gitops.StackSource{}),
 		codec:     codec,
 	}
-	w.install(raw, cfg, c, true)
+	w.install(raw, cfg, c)
 	return w
 }
 

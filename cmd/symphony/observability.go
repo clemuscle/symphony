@@ -27,9 +27,9 @@ func buildObservability(cfg *config.Config, dir provider.Directory) (map[string]
 		}
 	}
 	for _, def := range cfg.Providers.Runtime {
-		b := app.Observability{Metrics: def.Config["metrics"], Logs: def.Config["logs"]}
-		check(def.ID, "metrics", b.Metrics, "prometheus")
-		check(def.ID, "logs", b.Logs, "loki")
+		b := app.Observability{Metrics: def.Config[keyMetrics], Logs: def.Config[keyLogs]}
+		check(def.ID, keyMetrics, b.Metrics, "prometheus")
+		check(def.ID, keyLogs, b.Logs, "loki")
 		if b.Metrics != "" || b.Logs != "" {
 			bindings[def.ID] = b
 		}

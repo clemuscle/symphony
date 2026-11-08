@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/config"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
@@ -141,14 +140,14 @@ func validateConfig(r *report, file string) provider.Directory {
 		return nil
 	}
 	settings, warnings, settleErr := settle(cfg, dir)
-	reg, _, unverifiable, err := build(cfg, true)
+	_, _, unverifiable, err := build(cfg, true)
 	if err != nil {
 		r.fail("providers", err)
 	}
 	for _, sec := range cfg.Providers.Sections() {
 		for _, def := range *sec.Defs {
-			info, _ := dir.Lookup(sec.Kind, def.ID)
-			if slices.Contains(unverifiable, fmt.Sprintf("providers.%s %s", sec.Kind, def.ID)) {
+			info, _ := dir.Lookup(sec.Kind, def.ID) // déclaré par declare
+			if slices.Contains(unverifiable, unverified{sec.Kind, def.ID}) {
 				r.warn("%s %s : non construit hors ligne (dépend de la valeur d'un secret)", sec.Kind, def.ID)
 				continue
 			}
@@ -174,18 +173,9 @@ func validateConfig(r *report, file string) provider.Directory {
 		}
 		r.ok("environnements : %s", strings.Join(names, " → "))
 	}
-	switch {
-	case cfg.Auth == nil:
+	if cfg.Auth == nil {
 		r.warn("pas de section auth : authentification désactivée, tout le monde est admin")
-	default:
-		// Le provider identity construit (il peut dépendre d'un secret)
-		if _, idErr := reg.Identity(cfg.Auth.Identity); idErr == nil {
-			codec, _, _ := auth.NewCodec("")
-			if _, err := buildPolicy(cfg, reg, codec); err != nil {
-				r.fail("auth", err)
-				break
-			}
-		}
+	} else {
 		r.ok("auth : rôles %s", strings.Join(sortedKeys(cfg.Auth.Roles), ", "))
 	}
 	if cfg.Webhooks == nil {
@@ -275,7 +265,7 @@ func validateBootstrap(r *report, cfg *config.Config) {
 		return
 	}
 	r.ok("bootstrap : configuration lue dans %s:%s (branche %s), à valider dans son repo",
-		src.Repo, orDefault(src.Path, "symphony.yaml"), orDefault(src.Branch, "main"))
+		src.Repo, orDefault(src.Path, defaultConfigFile), orDefault(src.Branch, provider.DefaultBranch))
 }
 
 // validateStacks vérifie chaque stack du dossier dir, comme au chargement ;

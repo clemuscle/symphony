@@ -53,7 +53,7 @@ func (d flows) runActionPipeline(_ context.Context, x *tasks.Exec, p ActionParam
 	var pipeline provider.Pipeline
 	if !x.Get("pipeline", &pipeline) {
 		x.Progress("lancement sur %s", p.Repo)
-		started, err := ci.TriggerPipeline(p.Repo, cmp.Or(p.Ref, database.DefaultBranch), p.Vars)
+		started, err := ci.TriggerPipeline(p.Repo, cmp.Or(p.Ref, provider.DefaultBranch), p.Vars)
 		if err != nil {
 			return fmt.Errorf("pipeline: %w", err)
 		}
