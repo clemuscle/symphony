@@ -28,8 +28,6 @@ type Settings struct {
 type Dispatcher struct {
 	providers *provider.Registry
 	settings  func() *Settings // nil : personne n'est prévenu
-	// sent : appelé après chaque envoi (tests), err nil si réussi
-	sent func(channel string, err error)
 }
 
 func New(providers *provider.Registry, settings func() *Settings) *Dispatcher {
@@ -64,9 +62,6 @@ func (d *Dispatcher) Link(path string) string {
 
 // Send publie n dans les canaux de l'équipe team, en arrière-plan
 func (d *Dispatcher) Send(team string, n provider.Notification) {
-	if d == nil {
-		return
-	}
 	for _, id := range d.Channels(team) {
 		p, err := d.providers.Notifications(id)
 		if err != nil {
@@ -74,12 +69,8 @@ func (d *Dispatcher) Send(team string, n provider.Notification) {
 			continue
 		}
 		go func() {
-			err := p.Notify(n)
-			if err != nil {
+			if err := p.Notify(n); err != nil {
 				slog.Warn("notification non envoyée", "canal", id, "team", team, "error", err)
-			}
-			if d.sent != nil {
-				d.sent(id, err)
 			}
 		}()
 	}

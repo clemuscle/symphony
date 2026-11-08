@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/tasks"
-	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -44,20 +44,43 @@ func ListApprovals(d *app.Deps) http.HandlerFunc {
 		}
 		list := []Approval{}
 		for _, t := range unfinished {
-			if t.Wait == nil || !t.Wait.Approval {
+			if !t.AwaitingApproval() {
 				continue
 			}
-			team := db.ProjectTeam(t.Resource)
-			can := auth.CanApprove(u, team)
+			team, ok := teamOf(w, r, db, t.Resource)
+			if !ok {
+				return
+			}
 			list = append(list, Approval{
 				Task:       t,
 				Team:       team,
-				CanApprove: can,
-				CanReject:  can || (u != nil && u.ID() == t.CreatedBy),
+				CanApprove: canDecide(u, team, t, true),
+				CanReject:  canDecide(u, team, t, false),
 			})
 		}
 		respond(w, http.StatusOK, list)
 	}
+}
+
+// canDecide : u peut approuver (approve) ou refuser la demande t d'un projet
+// de l'équipe team : un lead de l'équipe ou un admin, et le demandeur peut
+// retirer sa propre demande
+func canDecide(u *auth.User, team string, t database.Task, approve bool) bool {
+	return auth.CanApprove(u, team) || (!approve && u != nil && u.ID() == t.CreatedBy)
+}
+
+// teamOf : l'équipe du projet name, vide s'il n'existe pas ; une erreur
+// de la base est une erreur interne (pas un projet sans équipe)
+func teamOf(w http.ResponseWriter, r *http.Request, db *database.DB, name string) (string, bool) {
+	p, err := db.GetProjectByName(name)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", true
+	case err != nil:
+		internalError(w, r, err)
+		return "", false
+	}
+	return p.Team, true
 }
 
 // maxComment : longueur maximale du commentaire d'une décision
@@ -67,7 +90,7 @@ const maxComment = 500
 // de l'équipe du projet ou un admin décide ; le demandeur peut retirer sa
 // demande (refus).
 func DecideTask(d *app.Deps, approve bool) http.HandlerFunc {
-	db, runner, notifier := d.DB, d.Runner, d.Notify
+	db, runner := d.DB, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 		if err != nil {
@@ -95,14 +118,15 @@ func DecideTask(d *app.Deps, approve bool) http.HandlerFunc {
 			internalError(w, r, err)
 			return
 		}
-		if t.Finished() || t.Wait == nil || !t.Wait.Approval {
+		if !t.AwaitingApproval() {
 			respondError(w, http.StatusConflict, tasks.ErrNotAwaitingApproval.Error())
 			return
 		}
-		u := auth.UserFrom(r.Context())
-		team := db.ProjectTeam(t.Resource)
-		allowed := auth.CanApprove(u, team) || (!approve && u != nil && u.ID() == t.CreatedBy)
-		if !allowed {
+		team, ok := teamOf(w, r, db, t.Resource)
+		if !ok {
+			return
+		}
+		if !canDecide(auth.UserFrom(r.Context()), team, *t, approve) {
 			msg := "approbation réservée aux leads de l'équipe " + team + " et aux admins"
 			if team == "" {
 				msg = "projet sans équipe : approbation réservée aux admins"
@@ -124,7 +148,6 @@ func DecideTask(d *app.Deps, approve bool) http.HandlerFunc {
 			action = "deploy_approved"
 		}
 		audit(db, r, action, t.Resource, map[string]any{"task_id": id, "comment": req.Comment})
-		workflows.NotifyDecision(notifier, team, *decided, approve, userID(r), req.Comment)
 		respond(w, http.StatusOK, decided)
 	}
 }

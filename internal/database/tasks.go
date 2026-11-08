@@ -54,6 +54,9 @@ type TaskWait struct {
 // Finished : la tâche est terminée (succès ou échec)
 func (t *Task) Finished() bool { return t.Status == TaskSuccess || t.Status == TaskFailed }
 
+// AwaitingApproval : la tâche attend la décision d'un lead
+func (t *Task) AwaitingApproval() bool { return !t.Finished() && t.Wait != nil && t.Wait.Approval }
+
 // ErrTaskNotFound : aucune tâche avec cet id
 var ErrTaskNotFound = errors.New("tâche introuvable")
 

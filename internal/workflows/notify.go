@@ -65,34 +65,36 @@ func articleFor(target DeployTarget) string {
 	return "le déploiement de"
 }
 
-// NotifyDecision : un lead a approuvé ou refusé un déploiement
-func NotifyDecision(n *notify.Dispatcher, team string, t database.Task, approved bool, by, comment string) {
-	if n == nil {
+// notifyDecision : un lead a approuvé ou refusé un déploiement (le demandeur
+// peut aussi retirer sa demande)
+func (d flows) notifyDecision(t database.Task, dec tasks.Decision) {
+	if d.Notify == nil {
 		return
 	}
+	n := d.Notify
 	where, target := describeDeploy(t)
-	n.Send(team, func() provider.Notification {
-		if approved {
+	n.Send(d.DB.ProjectTeam(t.Resource), func() provider.Notification {
+		if dec.Approved {
 			return provider.Notification{
 				Title: "Approuvé : " + where,
-				Text:  fmt.Sprintf("%s approuve %s (%s) demandé par %s.", by, target.Image, target.verb(), t.CreatedBy),
+				Text:  fmt.Sprintf("%s approuve %s (%s) demandé par %s.", dec.By, target.Image, target.verb(), t.CreatedBy),
 				URL:   projectLink(n, t.Resource),
 				Level: provider.NotifyInfo,
 			}
 		}
-		text := fmt.Sprintf("%s refuse %s (%s) demandé par %s.", by, target.Image, target.verb(), t.CreatedBy)
-		if by == t.CreatedBy {
-			text = fmt.Sprintf("%s retire sa demande : %s (%s).", by, target.Image, target.verb())
+		text := fmt.Sprintf("%s refuse %s (%s) demandé par %s.", dec.By, target.Image, target.verb(), t.CreatedBy)
+		if dec.By == t.CreatedBy {
+			text = fmt.Sprintf("%s retire sa demande : %s (%s).", dec.By, target.Image, target.verb())
 		}
-		if comment != "" {
-			text += " « " + comment + " »"
+		if dec.Comment != "" {
+			text += " « " + dec.Comment + " »"
 		}
 		return provider.Notification{Title: "Refusé : " + where, Text: text, URL: projectLink(n, t.Resource), Level: provider.NotifyFailure}
 	}())
 }
 
 // notifyFinished : fin d'un déploiement (réussi ou non), ou échec d'une autre
-// tâche d'un projet. Un refus a déjà été notifié par NotifyDecision.
+// tâche d'un projet. Un refus est notifié par notifyDecision.
 func (d flows) notifyFinished(t database.Task) {
 	if d.Notify == nil {
 		return

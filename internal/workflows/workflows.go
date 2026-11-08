@@ -57,7 +57,7 @@ func Register(deps *app.Deps) {
 
 	// Fin de tâche : métriques, et audit des échecs (la demande elle-même est
 	// journalisée à la soumission, avec l'adresse de l'appelant)
-	r.OnFinish = func(t database.Task) {
+	onFinish := func(t database.Task) {
 		end := time.Now()
 		if t.FinishedAt != nil {
 			end = *t.FinishedAt
@@ -73,5 +73,5 @@ func Register(deps *app.Deps) {
 		}
 		d.notifyFinished(t)
 	}
-	r.OnApprovalWait = d.notifyApprovalWait
+	r.SetHooks(tasks.Hooks{OnFinish: onFinish, OnApprovalWait: d.notifyApprovalWait, OnDecision: d.notifyDecision})
 }

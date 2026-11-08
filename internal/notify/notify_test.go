@@ -10,10 +10,11 @@ import (
 )
 
 type channel struct {
-	id  string
-	mu  sync.Mutex
-	got []provider.Notification
-	err error
+	id   string
+	mu   sync.Mutex
+	got  []provider.Notification
+	err  error
+	sent chan string // chaque envoi, réussi ou non
 }
 
 func (c *channel) ID() string             { return c.id }
@@ -23,11 +24,14 @@ func (c *channel) Notify(n provider.Notification) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.got = append(c.got, n)
+	c.sent <- c.id
 	return c.err
 }
 
 func TestSend(t *testing.T) {
-	payments, platform, broken := &channel{id: "payments"}, &channel{id: "platform"}, &channel{id: "broken", err: errors.New("410")}
+	sent := make(chan string, 10)
+	payments, platform := &channel{id: "payments", sent: sent}, &channel{id: "platform", sent: sent}
+	broken := &channel{id: "broken", err: errors.New("410"), sent: sent}
 	providers := provider.NewRegistry()
 	for _, c := range []*channel{payments, platform, broken} {
 		providers.RegisterNotifications(c)
@@ -38,8 +42,6 @@ func TestSend(t *testing.T) {
 		Default: []string{"platform"},
 	}
 	d := New(providers, func() *Settings { return settings })
-	sent := make(chan string, 10)
-	d.sent = func(id string, err error) { sent <- id }
 
 	d.Send("team-payments", provider.Notification{Title: "a"})
 	d.Send("team-identity", provider.Notification{Title: "b"}) // sans canal : ceux par défaut
@@ -64,6 +66,4 @@ func TestSend(t *testing.T) {
 	if d.Link("/tasks") != "" || len(d.Channels("team-payments")) != 0 {
 		t.Error("notifications sans configuration")
 	}
-	var none *Dispatcher
-	none.Send("x", provider.Notification{}) // pas de panique
 }

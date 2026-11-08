@@ -81,11 +81,19 @@ type Runner struct {
 	// ApprovalTimeout : au-delà, une approbation attendue expire (la tâche
 	// échoue et libère le projet)
 	ApprovalTimeout time.Duration
-	// OnFinish est appelé quand une tâche se termine (audit des échecs…)
+
+	hooks   Hooks
+	started bool // types et hooks se déclarent avant Start
+}
+
+// Hooks : ce que le moteur signale à l'application (chacun facultatif)
+type Hooks struct {
+	// OnFinish : une tâche se termine (audit des échecs, notifications…)
 	OnFinish func(t database.Task)
-	// OnApprovalWait est appelé quand une tâche se met à attendre une
-	// approbation (notification de l'équipe)
+	// OnApprovalWait : une tâche se met à attendre une approbation
 	OnApprovalWait func(t database.Task)
+	// OnDecision : un lead a décidé d'une approbation (Decide)
+	OnDecision func(t database.Task, d Decision)
 }
 
 func NewRunner(store Store, ci func(id string) (provider.CIProvider, error)) *Runner {
@@ -102,8 +110,23 @@ func NewRunner(store Store, ci func(id string) (provider.CIProvider, error)) *Ru
 	}
 }
 
-// Register déclare un type de tâche (avant Start)
-func (r *Runner) Register(def Definition) { r.defs[def.Kind] = def }
+// Register déclare un type de tâche, avant Start
+func (r *Runner) Register(def Definition) {
+	r.mustNotBeStarted()
+	r.defs[def.Kind] = def
+}
+
+// SetHooks déclare les hooks, avant Start
+func (r *Runner) SetHooks(h Hooks) {
+	r.mustNotBeStarted()
+	r.hooks = h
+}
+
+func (r *Runner) mustNotBeStarted() {
+	if r.started {
+		panic("tâches : types et hooks se déclarent avant Start")
+	}
+}
 
 // Hub : abonnements aux changements de tâches (Server-Sent Events)
 func (r *Runner) Hub() *Hub { return r.hub }
@@ -113,7 +136,7 @@ func (r *Runner) Hub() *Hub { return r.hub }
 type BusyError struct{ Active database.Task }
 
 func (e *BusyError) Error() string {
-	if e.Active.Wait != nil && e.Active.Wait.Approval {
+	if e.Active.AwaitingApproval() {
 		return fmt.Sprintf("%s : tâche #%d en attente d'approbation (la décider ou la retirer d'abord)", e.Active.Resource, e.Active.ID)
 	}
 	return fmt.Sprintf("%s : tâche #%d (%s) déjà en cours", e.Active.Resource, e.Active.ID, e.Active.Kind)
@@ -190,6 +213,7 @@ func (r *Runner) Start(ctx context.Context, workers int) {
 // StartWorkers lance seulement les workers : ni reprise des tâches en base,
 // ni sondage (tests qui partagent une base avec d'autres)
 func (r *Runner) StartWorkers(ctx context.Context, workers int) {
+	r.started = true
 	for i := 0; i < workers; i++ {
 		go r.worker(ctx)
 	}
@@ -309,8 +333,8 @@ func (r *Runner) execute(ctx context.Context, id int64) {
 			}
 			r.save(t)
 			r.mu.Unlock()
-			if t.Wait.Approval && r.OnApprovalWait != nil {
-				r.OnApprovalWait(*t)
+			if t.Wait.Approval && r.hooks.OnApprovalWait != nil {
+				r.hooks.OnApprovalWait(*t)
 			}
 			return
 		}
@@ -358,8 +382,8 @@ func (r *Runner) finish(t *database.Task, err error) {
 		slog.Info("tâche terminée", "id", t.ID, "kind", t.Kind, "resource", t.Resource)
 	}
 	r.save(t)
-	if r.OnFinish != nil {
-		r.OnFinish(*t)
+	if r.hooks.OnFinish != nil {
+		r.hooks.OnFinish(*t)
 	}
 }
 
@@ -432,13 +456,13 @@ func (r *Runner) poll(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			r.PollOnce()
+			r.pollOnce()
 		}
 	}
 }
 
-// PollOnce fait un tour de sondage (exporté pour les tests)
-func (r *Runner) PollOnce() {
+// pollOnce fait un tour de sondage
+func (r *Runner) pollOnce() {
 	r.mu.Lock()
 	waiting, err := r.waiting()
 	r.mu.Unlock()
@@ -508,7 +532,7 @@ func (r *Runner) Decide(id int64, d Decision) (*database.Task, error) {
 		r.mu.Unlock()
 		return nil, err
 	}
-	if t.Finished() || t.Wait == nil || !t.Wait.Approval {
+	if !t.AwaitingApproval() {
 		r.mu.Unlock()
 		return nil, ErrNotAwaitingApproval
 	}
@@ -527,14 +551,17 @@ func (r *Runner) Decide(id int64, d Decision) (*database.Task, error) {
 		}
 		r.finish(t, errors.New(reason))
 		r.mu.Unlock()
-		return t, nil
+	} else {
+		t.Wait = nil
+		t.Step++
+		t.Detail = "approuvé par " + d.By
+		r.save(t)
+		r.mu.Unlock()
+		r.enqueue(t.ID)
 	}
-	t.Wait = nil
-	t.Step++
-	t.Detail = "approuvé par " + d.By
-	r.save(t)
-	r.mu.Unlock()
-	r.enqueue(t.ID)
+	if r.hooks.OnDecision != nil {
+		r.hooks.OnDecision(*t, d)
+	}
 	return t, nil
 }
 

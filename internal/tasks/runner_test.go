@@ -211,7 +211,7 @@ func TestEchecEtPanique(t *testing.T) {
 	r, _ := newTestRunner(store)
 	var finishedTasks []database.Task
 	var mu sync.Mutex
-	r.OnFinish = func(t database.Task) { mu.Lock(); finishedTasks = append(finishedTasks, t); mu.Unlock() }
+	r.SetHooks(Hooks{OnFinish: func(t database.Task) { mu.Lock(); finishedTasks = append(finishedTasks, t); mu.Unlock() }})
 	ranAfter := false
 	r.Register(Definition{Kind: "ko", Steps: []Step{
 		{Label: "casse", Run: func(context.Context, *Exec) error { return errors.New("repo déjà pris") }},
@@ -363,7 +363,7 @@ func TestRepriseApresRedemarrage(t *testing.T) {
 	defer stop3()
 	r3.Start(ctx3, 1)
 	ci.set("root/api", provider.Pipeline{ID: "5", Status: "success", CreatedAt: time.Now()})
-	r3.PollOnce()
+	r3.pollOnce()
 	done := waitFor(t, store, task.ID, finished)
 
 	mu.Lock()
@@ -391,16 +391,16 @@ func TestSondage(t *testing.T) {
 	ci.set("root/api", provider.Pipeline{ID: "1", Status: "success", CreatedAt: time.Now().Add(-time.Hour)})
 	task, _ := r.Submit("build", "api", nil, "bob")
 	waitFor(t, store, task.ID, func(t *database.Task) bool { return t.Wait != nil })
-	r.PollOnce()
+	r.pollOnce()
 	if got, _ := store.GetTask(task.ID); got.Finished() || got.Wait.PipelineID != "" {
 		t.Fatalf("ancienne pipeline prise : %+v", got.Wait)
 	}
 
 	ci.set("root/api", provider.Pipeline{ID: "2", Status: "running", CreatedAt: time.Now()})
-	r.PollOnce()
+	r.pollOnce()
 	waitFor(t, store, task.ID, func(t *database.Task) bool { return t.Wait != nil && t.Wait.PipelineID == "2" })
 	ci.set("root/api", provider.Pipeline{ID: "2", Status: "success", CreatedAt: time.Now()})
-	r.PollOnce()
+	r.pollOnce()
 	if done := waitFor(t, store, task.ID, finished); done.Status != database.TaskSuccess || !final {
 		t.Errorf("tâche : %+v", done)
 	}
@@ -417,7 +417,7 @@ func TestDelaiDAttenteDepasse(t *testing.T) {
 	r.Start(ctx, 1)
 	task, _ := r.Submit("build", "api", nil, "bob")
 	waitFor(t, store, task.ID, func(t *database.Task) bool { return t.Wait != nil })
-	r.PollOnce()
+	r.pollOnce()
 	done := waitFor(t, store, task.ID, finished)
 	if done.Status != database.TaskFailed || done.Wait != nil {
 		t.Errorf("tâche : %+v", done)
@@ -439,7 +439,7 @@ func TestApprobation(t *testing.T) {
 	store := newMemStore()
 	r, ci := newTestRunner(store)
 	waited := make(chan int64, 2)
-	r.OnApprovalWait = func(t database.Task) { waited <- t.ID }
+	r.SetHooks(Hooks{OnApprovalWait: func(t database.Task) { waited <- t.ID }})
 	final := false
 	r.Register(approvalDef(&final))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -454,7 +454,7 @@ func TestApprobation(t *testing.T) {
 	// Une pipeline du même nom de repo, le sondage : rien ne lève l'attente
 	r.PipelineEvent("", "1", "success", "")
 	ci.set("", provider.Pipeline{ID: "1", Status: "success", CreatedAt: time.Now()})
-	r.PollOnce()
+	r.pollOnce()
 	if got, _ := store.GetTask(task.ID); got.Wait == nil || got.Finished() {
 		t.Fatalf("attente levée sans décision : %+v", got)
 	}
@@ -488,7 +488,7 @@ func TestApprobation(t *testing.T) {
 	r.ApprovalTimeout = 0
 	task, _ = r.Submit("deploy", "api", nil, "bob")
 	waitFor(t, store, task.ID, func(t *database.Task) bool { return t.Wait != nil })
-	r.PollOnce()
+	r.pollOnce()
 	if done := waitFor(t, store, task.ID, finished); done.Status != database.TaskFailed || final {
 		t.Errorf("approbation expirée : %+v", done)
 	}
