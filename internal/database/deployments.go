@@ -135,3 +135,9 @@ func (db *DB) DeleteDeployments(projectName string) error {
 	_, err := db.Exec(`DELETE FROM deployments WHERE project_name=$1`, projectName)
 	return err
 }
+
+// RanOnce : la version a démarré dans son environnement (elle y a tourné,
+// même si elle a été arrêtée depuis)
+func (d Deployment) RanOnce() bool {
+	return d.Status == ReleaseRunning || d.Status == ReleaseStopped
+}

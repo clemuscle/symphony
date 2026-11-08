@@ -329,7 +329,7 @@ func RenderFiche(svc catalogue.Service, header string) (string, error) {
 		},
 		Spec: backstageSpec{
 			Type:         cmp.Or(sp.Type, "service"),
-			Lifecycle:    cmp.Or(m.Lifecycle, "experimental"),
+			Lifecycle:    cmp.Or(m.Lifecycle, catalogue.DefaultLifecycle),
 			Owner:        cmp.Or(m.Owner, "unknown"),
 			System:       sp.System,
 			Environments: sp.Environments,

@@ -2,6 +2,18 @@ package catalogue
 
 import "path"
 
+// Niveaux de criticité (metadata.tier) et cycles de vie (spec.lifecycle)
+// d'un service, et ceux d'un projet créé sans les préciser
+var (
+	Tiers      = []string{"critical", "standard", "internal"}
+	Lifecycles = []string{"production", "staging", "experimental", "deprecated"}
+)
+
+const (
+	DefaultTier      = "standard"
+	DefaultLifecycle = "staging"
+)
+
 type Service struct {
 	APIVersion string      `yaml:"apiVersion" json:"api_version"`
 	Kind       string      `yaml:"kind"       json:"kind"`

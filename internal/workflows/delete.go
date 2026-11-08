@@ -45,25 +45,22 @@ func (d flows) deleteDeployments(ctx context.Context, x *tasks.Exec, p DeletePar
 		}
 		runtimes = append(runtimes, rt)
 	}
-	deadline := time.Now().Add(removeTimeout)
 	for _, rt := range runtimes {
-		for {
+		err := poll(ctx, removeTimeout, func() (bool, error) {
 			_, err := rt.Status(p.Name)
-			if errors.Is(err, provider.ErrNotFound) {
-				break
-			}
-			if err != nil {
-				return fmt.Errorf("runtime %s: %w", rt.ID(), err)
-			}
-			if time.Now().After(deadline) {
-				return fmt.Errorf("runtime %s : %s toujours présent après %s", rt.ID(), p.Name, removeTimeout)
+			switch {
+			case errors.Is(err, provider.ErrNotFound):
+				return true, nil
+			case err != nil:
+				return false, fmt.Errorf("runtime %s : %w", rt.ID(), err)
 			}
 			x.Progress("%s : ressources en cours de suppression", rt.ID())
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(2 * time.Second):
-			}
+			return false, nil
+		}, func() error {
+			return fmt.Errorf("runtime %s : %s toujours présent après %s", rt.ID(), p.Name, removeTimeout)
+		})
+		if err != nil {
+			return err
 		}
 	}
 	if err := d.DB.DeleteDeployments(p.Name); err != nil {

@@ -11,7 +11,6 @@ import (
 	"github.com/clemuscle/symphony/internal/provider"
 	argocdrt "github.com/clemuscle/symphony/internal/provider/runtime/argocd"
 	dockerrt "github.com/clemuscle/symphony/internal/provider/runtime/docker"
-	"github.com/clemuscle/symphony/internal/workflows"
 )
 
 func TestProjectTeam(t *testing.T) {
@@ -59,23 +58,23 @@ func TestCheckInfraRuntimes(t *testing.T) {
 		Infra: &catalogue.Infra{Kubernetes: "deploy/infra"},
 		Files: []gitops.FileRule{{Path: "deploy/infra", When: gitops.When{"postgres": true}}}}
 	envs := environments.List{{Name: "staging", Runtime: "docker"}, {Name: "production", Runtime: "k8s"}}
-	req := workflows.CreateProjectRequest{Parameters: map[string]any{"postgres": true}}
-	if err := checkInfraRuntimes(providers, envs, stack, req); err == nil || !strings.Contains(err.Error(), "staging tourne sur docker") {
+	params := map[string]any{"postgres": true}
+	if err := checkInfraRuntimes(providers, envs, stack, params, "docker"); err == nil || !strings.Contains(err.Error(), "staging tourne sur docker") {
 		t.Errorf("staging sur Docker : %v", err)
 	}
 	stack.Environments = map[string]string{"staging": "k8s"}
-	if err := checkInfraRuntimes(providers, envs, stack, req); err != nil {
+	if err := checkInfraRuntimes(providers, envs, stack, params, "docker"); err != nil {
 		t.Errorf("tout sur Kubernetes : %v", err)
 	}
 	// Sans l'option, pas d'infra : Docker convient
 	stack.Environments = nil
-	req.Parameters["postgres"] = false
-	if err := checkInfraRuntimes(providers, envs, stack, req); err != nil {
+	params["postgres"] = false
+	if err := checkInfraRuntimes(providers, envs, stack, params, "docker"); err != nil {
 		t.Errorf("sans infra : %v", err)
 	}
 	// Sans environnements : le runtime du projet
-	req.Parameters["postgres"] = true
-	if err := checkInfraRuntimes(providers, nil, stack, req); err == nil {
+	params["postgres"] = true
+	if err := checkInfraRuntimes(providers, nil, stack, params, "docker"); err == nil {
 		t.Error("runtime docker sans environnements accepté")
 	}
 }

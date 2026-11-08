@@ -21,10 +21,27 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-var (
-	validTiers      = []string{"critical", "standard", "internal"}
-	validLifecycles = []string{"production", "staging", "experimental", "deprecated"}
-)
+// CreateProjectRequest : la demande de création d'un projet
+type CreateProjectRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Namespace   string `json:"namespace"`
+	Stack       string `json:"stack"`
+	// Parameters : valeurs des paramètres de la stack (spec.parameters)
+	Parameters      map[string]any `json:"parameters"`
+	Port            int            `json:"port"`
+	SCMProvider     string         `json:"scm_provider"`
+	RuntimeProvider string         `json:"runtime_provider"`
+
+	// Équipe propriétaire : ses membres (et les admins) déploient le projet et
+	// lancent ses actions. Défaut : la seule équipe du créateur. Reprise dans
+	// la fiche catalogue (catalog-info.yaml), modifiable ensuite dans Git.
+	Owner string `json:"owner"`
+
+	// Fiche catalogue (catalogue.Tiers, catalogue.Lifecycles)
+	Tier      string `json:"tier"`
+	Lifecycle string `json:"lifecycle"`
+}
 
 // CreateProject valide la demande puis lance la création en tâche (202) :
 // repo, squelette, fiche catalogue, webhook et première pipeline
@@ -32,7 +49,7 @@ func CreateProject(d *app.Deps) http.HandlerFunc {
 	providers, db, stacks, runner := d.Providers, d.DB, d.Stacks, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
 		envs := d.Live.Get().Environments
-		var req workflows.CreateProjectRequest
+		var req CreateProjectRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			respondError(w, http.StatusBadRequest, "body invalide: "+err.Error())
 			return
@@ -52,18 +69,14 @@ func CreateProject(d *app.Deps) http.HandlerFunc {
 			return
 		}
 		req.Owner = owner
-		if req.Tier == "" {
-			req.Tier = "standard"
-		}
-		if req.Lifecycle == "" {
-			req.Lifecycle = "staging"
-		}
-		if !slices.Contains(validTiers, req.Tier) {
-			respondError(w, http.StatusBadRequest, fmt.Sprintf("tier invalide : %s attendu", strings.Join(validTiers, ", ")))
+		req.Tier = cmp.Or(req.Tier, catalogue.DefaultTier)
+		req.Lifecycle = cmp.Or(req.Lifecycle, catalogue.DefaultLifecycle)
+		if !slices.Contains(catalogue.Tiers, req.Tier) {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf("tier invalide : %s attendu", strings.Join(catalogue.Tiers, ", ")))
 			return
 		}
-		if !slices.Contains(validLifecycles, req.Lifecycle) {
-			respondError(w, http.StatusBadRequest, fmt.Sprintf("lifecycle invalide : %s attendu", strings.Join(validLifecycles, ", ")))
+		if !slices.Contains(catalogue.Lifecycles, req.Lifecycle) {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf("lifecycle invalide : %s attendu", strings.Join(catalogue.Lifecycles, ", ")))
 			return
 		}
 
@@ -94,7 +107,8 @@ func CreateProject(d *app.Deps) http.HandlerFunc {
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := checkInfraRuntimes(providers, envs, stack, req); err != nil {
+		runtime := cmp.Or(req.RuntimeProvider, stack.RTProvider)
+		if err := checkInfraRuntimes(providers, envs, stack, req.Parameters, runtime); err != nil {
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -107,9 +121,10 @@ func CreateProject(d *app.Deps) http.HandlerFunc {
 		}
 
 		submit(w, r, runner, db, workflows.KindCreateProject, req.Name, workflows.CreateParams{
-			CreateProjectRequest: req,
-			SCMProvider:          scm.ID,
-			CIProvider:           ci.ID,
+			Name: req.Name, Description: req.Description, Namespace: req.Namespace, Stack: stack.ID,
+			Parameters: req.Parameters, Port: req.Port,
+			Owner: req.Owner, Tier: req.Tier, Lifecycle: req.Lifecycle,
+			SCMProvider: scm.ID, CIProvider: ci.ID, RuntimeProvider: runtime,
 		}, map[string]any{
 			"stack":    stack.ID,
 			"language": stack.Language,
@@ -121,8 +136,8 @@ func CreateProject(d *app.Deps) http.HandlerFunc {
 // checkInfraRuntimes : l'infra d'une stack (manifests d'opérateurs) ne
 // s'applique que sur Kubernetes ; un projet qui l'aurait est refusé si l'un de
 // ses environnements tourne sur un autre runtime, avant de créer son repo
-func checkInfraRuntimes(providers *provider.Registry, envs environments.List, stack *gitops.Stack, req workflows.CreateProjectRequest) error {
-	if stack.InfraKept(req.Parameters) == nil {
+func checkInfraRuntimes(providers *provider.Registry, envs environments.List, stack *gitops.Stack, params map[string]any, runtime string) error {
+	if stack.InfraKept(params) == nil {
 		return nil
 	}
 	targets := map[string]string{} // environnement → runtime
@@ -131,7 +146,7 @@ func checkInfraRuntimes(providers *provider.Registry, envs environments.List, st
 			targets[e.Name] = stack.RuntimeFor(e.Name, e.Runtime)
 		}
 	} else {
-		targets[""] = cmp.Or(req.RuntimeProvider, stack.RTProvider)
+		targets[""] = runtime
 	}
 	for env, id := range targets {
 		rt, err := providers.Runtime(id)

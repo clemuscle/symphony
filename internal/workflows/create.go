@@ -18,35 +18,26 @@ import (
 	"github.com/clemuscle/symphony/internal/tasks"
 )
 
-type CreateProjectRequest struct {
+// ─── Créer un projet ─────────────────────────────────────────────────────────
+
+// CreateParams : un projet à créer, demande validée et providers résolus
+// (CreateProject)
+type CreateParams struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Namespace   string `json:"namespace"`
 	Stack       string `json:"stack"`
-	// Parameters : valeurs des paramètres de la stack (spec.parameters)
-	Parameters      map[string]any    `json:"parameters"`
-	Port            int               `json:"port"`
-	SCMProvider     string            `json:"scm_provider"`
-	RuntimeProvider string            `json:"runtime_provider"`
-	EnvVars         map[string]string `json:"env_vars"`
+	// Parameters : valeurs complètes des paramètres de la stack
+	Parameters map[string]any `json:"parameters"`
+	Port       int            `json:"port"`
+	// Owner : l'équipe propriétaire ; Tier, Lifecycle : pour la fiche
+	Owner     string `json:"owner"`
+	Tier      string `json:"tier"`
+	Lifecycle string `json:"lifecycle"`
 
-	// Équipe propriétaire : ses membres (et les admins) déploient le projet et
-	// lancent ses actions. Défaut : la seule équipe du créateur. Reprise dans
-	// la fiche catalogue (catalog-info.yaml), modifiable ensuite dans Git.
-	Owner string `json:"owner"`
-
-	// Fiche catalogue
-	Tier      string `json:"tier"`      // critical, standard, internal
-	Lifecycle string `json:"lifecycle"` // production, staging, experimental
-}
-
-// ─── Créer un projet ─────────────────────────────────────────────────────────
-
-// CreateParams : demande validée par CreateProject
-type CreateParams struct {
-	CreateProjectRequest
-	SCMProvider string `json:"scm_id"`
-	CIProvider  string `json:"ci_id"`
+	SCMProvider     string `json:"scm_id"`
+	CIProvider      string `json:"ci_id"`
+	RuntimeProvider string `json:"runtime_id"`
 }
 
 // createRepo récupère le skeleton et le template CI, crée le repo et y
@@ -171,10 +162,6 @@ func (d flows) registerProject(_ context.Context, x *tasks.Exec, p CreateParams)
 		if reg, err := d.Providers.GetRegistry(stack.RegProvider); err == nil {
 			regProvider, registryURL = reg.ID(), reg.GetImageURL(repo.Path)
 		}
-		rtProvider := p.RuntimeProvider
-		if rtProvider == "" {
-			rtProvider = stack.RTProvider
-		}
 		proj = &database.Project{
 			Name:            p.Name,
 			Description:     p.Description,
@@ -185,7 +172,7 @@ func (d flows) registerProject(_ context.Context, x *tasks.Exec, p CreateParams)
 			SCMProvider:     p.SCMProvider,
 			CIProvider:      ci.ID(),
 			RegProvider:     regProvider,
-			RTProvider:      rtProvider,
+			RTProvider:      p.RuntimeProvider,
 			RepoPath:        repo.Path,
 			RepoURL:         repo.HTTPCloneURL,
 			RegistryURL:     registryURL,

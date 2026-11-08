@@ -14,9 +14,7 @@ func TestCatalogueFile(t *testing.T) {
 	stack := &gitops.Stack{ID: "api-rest-go", Language: "go", Type: "api"}
 	repo := &provider.Repo{WebURL: "http://gitlab.local/apps/payment-api"}
 	ci := gitlabci.New("gitlab-ci", "http://gitlab.local", "")
-	p := CreateParams{CreateProjectRequest: CreateProjectRequest{
-		Name: "payment-api", Owner: "team-payments", Tier: "critical", Lifecycle: "production",
-	}}
+	p := CreateParams{Name: "payment-api", Owner: "team-payments", Tier: "critical", Lifecycle: "production"}
 
 	// Sans fiche dans la stack : fiche minimale et action par défaut
 	content, err := catalogueFile("", p, stack, repo, ci, "bob", nil, nil)

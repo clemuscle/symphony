@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/clemuscle/symphony/internal/app"
@@ -88,31 +87,14 @@ func Promote(d *app.Deps) http.HandlerFunc {
 			return
 		}
 
-		// L'image qui tourne dans l'environnement précédent, saine
 		rt, err := providers.Runtime(from.Runtime)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "runtime de "+from.Name+" : "+err.Error())
 			return
 		}
-		current, err := rt.Status(provider.DeploymentName(proj.Name, from.Name))
-		if errors.Is(err, provider.ErrNotFound) {
-			respondError(w, http.StatusConflict, fmt.Sprintf("%s n'est pas déployé en %s : rien à promouvoir", proj.Name, from.Name))
-			return
-		}
+		image, tag, err := workflows.PromotionSource(rt, proj.Name, from.Name)
 		if err != nil {
-			providerError(w, r, "état du déploiement en "+from.Name, err)
-			return
-		}
-		if current.Status != provider.DeploymentRunning || current.Image == "" {
-			respondError(w, http.StatusConflict, fmt.Sprintf("le déploiement en %s n'est pas sain (%s) : promotion refusée", from.Name, current.Status))
-			return
-		}
-		image, tag := provider.SplitImage(current.Image, "")
-		// Un tag mobile (latest) ne désigne pas une version : la production
-		// pourrait changer sans nouvelle promotion
-		if provider.MutableTag(tag) {
-			respondError(w, http.StatusConflict, fmt.Sprintf("%s tourne en %s : déployer un tag immuable (sha) en %s pour pouvoir le promouvoir",
-				from.Name, current.Image, from.Name))
+			ruleError(w, r, "état du déploiement en "+from.Name, err)
 			return
 		}
 		approval := needsApproval(r, to, proj)
@@ -162,12 +144,6 @@ func ListReleases(d *app.Deps) http.HandlerFunc {
 	}
 }
 
-// ranOnce : la version a démarré dans son environnement (elle y a tourné,
-// même si elle a été arrêtée depuis)
-func ranOnce(d database.Deployment) bool {
-	return d.Status == database.ReleaseRunning || d.Status == database.ReleaseStopped
-}
-
 // Rollback redéploie dans un environnement une version qui y a déjà tourné :
 // release_id, sinon la plus récente dont l'image diffère de celle en place.
 // Un environnement protégé l'accepte (la version y est déjà passée) ;
@@ -204,45 +180,9 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 			return
 		}
 
-		// L'image en place : celle du runtime, sinon la dernière de l'historique
-		current := ""
-		if st, err := rt.Status(provider.DeploymentName(proj.Name, env.Name)); err == nil {
-			current = st.Image
-		} else if !errors.Is(err, provider.ErrNotFound) {
-			providerError(w, r, "état du déploiement", err)
-			return
-		}
-		if current == "" && len(history) > 0 {
-			current = provider.ImageRef(history[0].Image, history[0].Tag)
-		}
-
-		var target *database.Deployment
-		for i := range history {
-			h := &history[i]
-			if req.ReleaseID != 0 {
-				if h.ID == req.ReleaseID {
-					target = h
-					break
-				}
-				continue
-			}
-			if ranOnce(*h) && !provider.MutableTag(h.Tag) && provider.ImageRef(h.Image, h.Tag) != current {
-				target = h
-				break
-			}
-		}
-		switch {
-		case target == nil && req.ReleaseID != 0:
-			respondError(w, http.StatusNotFound, fmt.Sprintf("version #%d absente de l'historique de %s%s", req.ReleaseID, proj.Name, inEnv(env.Name)))
-			return
-		case target == nil:
-			respondError(w, http.StatusConflict, fmt.Sprintf("aucune version précédente de %s%s à laquelle revenir", proj.Name, inEnv(env.Name)))
-			return
-		case !ranOnce(*target):
-			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d n'a jamais démarré (%s) : retour refusé", target.ID, target.Status))
-			return
-		case provider.MutableTag(target.Tag):
-			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d est un tag mobile (%s) : elle ne désigne pas une version", target.ID, provider.OrLatest(target.Tag)))
+		target, current, err := workflows.RollbackTarget(rt, history, proj.Name, env.Name, req.ReleaseID)
+		if err != nil {
+			ruleError(w, r, "état du déploiement", err)
 			return
 		}
 		approval := needsApproval(r, env, proj)
@@ -265,9 +205,16 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 	}
 }
 
-func inEnv(env string) string {
-	if env == "" {
-		return ""
+// ruleError : un refus des règles de déploiement (409, 404 pour une version
+// absente), sinon une erreur du provider (what)
+func ruleError(w http.ResponseWriter, r *http.Request, what string, err error) {
+	var refusal *workflows.Refusal
+	switch {
+	case errors.As(err, &refusal) && refusal.NotFound:
+		respondError(w, http.StatusNotFound, refusal.Reason)
+	case errors.As(err, &refusal):
+		respondError(w, http.StatusConflict, refusal.Reason)
+	default:
+		providerError(w, r, what, err)
 	}
-	return " en " + env
 }

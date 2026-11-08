@@ -171,12 +171,13 @@ func (d flows) waitRunning(ctx context.Context, x *tasks.Exec, p DeployParams) (
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(startupTimeout)
-	for {
+	var last string
+	return poll(ctx, startupTimeout, func() (bool, error) {
 		st, err := rt.Status(dep.ID)
 		if err != nil {
-			return fmt.Errorf("état du déploiement: %w", err)
+			return false, fmt.Errorf("état du déploiement : %w", err)
 		}
+		last = st.Status
 		if st.Sync != "" || st.Health != "" {
 			x.Progress("%s · Argo CD : %s / %s", st.Status, st.Sync, st.Health)
 		} else {
@@ -186,12 +187,26 @@ func (d flows) waitRunning(ctx context.Context, x *tasks.Exec, p DeployParams) (
 		case provider.DeploymentRunning:
 			st.Provider = rt.ID()
 			x.Set(ResultDeployment, st)
-			return nil
+			return true, nil
 		case provider.DeploymentError, provider.DeploymentStopped:
-			return fmt.Errorf("le service ne démarre pas (%s)", x.Task().Detail)
+			return false, fmt.Errorf("le service ne démarre pas (%s)", x.Task().Detail)
+		}
+		return false, nil
+	}, func() error { return fmt.Errorf("service toujours %s après %s", last, startupTimeout) })
+}
+
+// poll appelle check toutes les 2 s jusqu'à ce qu'il réponde fini (true) ou
+// échoue ; au-delà de timeout, l'erreur de timedOut ; ctx annulé : son erreur
+// (arrêt de Symphony, l'étape reprendra)
+func poll(ctx context.Context, timeout time.Duration, check func() (bool, error), timedOut func() error) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		done, err := check()
+		if done || err != nil {
+			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("service toujours %s après %s", st.Status, startupTimeout)
+			return timedOut()
 		}
 		select {
 		case <-ctx.Done():
