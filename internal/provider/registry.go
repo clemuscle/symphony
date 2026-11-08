@@ -2,7 +2,8 @@ package provider
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -32,10 +33,60 @@ var withDefault = map[string]bool{
 // celui marqué default)
 func HasDefault(kind string) bool { return withDefault[kind] }
 
-// checkable : ce que toutes les interfaces de providers ont en commun
-type checkable interface {
+// Provider : ce que tous les providers ont en commun
+type Provider interface {
 	ID() string
 	Check() (string, error)
+}
+
+// Index : les providers d'une configuration tels que l'annuaire les connaît
+// (Info), par section, avec la règle du provider par défaut. Le Registry en
+// tient un ; symphony validate en remplit un d'après les définitions seules.
+type Index struct {
+	sections map[string]*indexSection
+}
+
+type indexSection struct {
+	infos map[string]Info
+	def   string
+}
+
+func NewIndex() *Index {
+	idx := &Index{sections: make(map[string]*indexSection, len(Kinds))}
+	for _, k := range Kinds {
+		idx.sections[k] = &indexSection{infos: map[string]Info{}}
+	}
+	return idx
+}
+
+// Add inscrit info ; dans une section qui a un défaut, le premier l'est tant
+// qu'aucun autre n'est désigné (isDefault)
+func (idx *Index) Add(info Info, isDefault bool) {
+	s := idx.sections[info.Kind]
+	s.infos[info.ID] = info
+	if withDefault[info.Kind] && (isDefault || len(s.infos) == 1) {
+		s.def = info.ID
+	}
+}
+
+// Lookup : le provider id de la section kind (vide : celui par défaut). Un
+// Index est un Directory.
+func (idx *Index) Lookup(kind, id string) (Info, error) {
+	s := idx.sections[kind]
+	if id == "" {
+		id = s.def
+	}
+	info, ok := s.infos[id]
+	if !ok {
+		return Info{}, fmt.Errorf("%s provider %q not found", kind, id)
+	}
+	info.Default = id == s.def
+	return info, nil
+}
+
+// ids : les ids de la section kind, triés
+func (idx *Index) ids(kind string) []string {
+	return slices.Sorted(maps.Keys(idx.sections[kind].infos))
 }
 
 // Registry contient les providers par section et par id. Son contenu peut
@@ -44,88 +95,101 @@ type checkable interface {
 // providers, soit le nouveau.
 type Registry struct {
 	mu  sync.RWMutex
-	set map[string]*section
+	set *content
 }
 
-type section struct {
-	items map[string]checkable
-	def   string
+// content : un jeu de providers, jamais modifié une fois en place
+type content struct {
+	index *Index
+	items map[string]map[string]Provider // section → id → provider
 }
 
 func NewRegistry() *Registry {
-	set := make(map[string]*section, len(Kinds))
+	c := &content{index: NewIndex(), items: make(map[string]map[string]Provider, len(Kinds))}
 	for _, k := range Kinds {
-		set[k] = &section{items: map[string]checkable{}}
+		c.items[k] = map[string]Provider{}
 	}
-	return &Registry{set: set}
+	return &Registry{set: c}
 }
 
 // Replace remplace tous les providers par ceux de next, qui ne doit plus être
 // modifié ensuite
 func (r *Registry) Replace(next *Registry) {
-	next.mu.RLock()
-	set := next.set
-	next.mu.RUnlock()
-
+	c := next.current()
 	r.mu.Lock()
-	r.set = set
+	r.set = c
 	r.mu.Unlock()
 }
 
-// register ajoute p à la section kind ; le premier d'une section qui a un
-// défaut l'est tant qu'aucun autre n'est désigné
-func (r *Registry) register(kind string, p checkable, isDefault bool) {
+// kindOf : l'interface qu'un provider de chaque section implémente
+var kindOf = map[string]func(Provider) bool{
+	KindSecrets:       func(p Provider) bool { _, ok := p.(SecretsProvider); return ok },
+	KindSCM:           func(p Provider) bool { _, ok := p.(SCMProvider); return ok },
+	KindCI:            func(p Provider) bool { _, ok := p.(CIProvider); return ok },
+	KindRegistry:      func(p Provider) bool { _, ok := p.(RegistryProvider); return ok },
+	KindRuntime:       func(p Provider) bool { _, ok := p.(RuntimeProvider); return ok },
+	KindIdentity:      func(p Provider) bool { _, ok := p.(IdentityProvider); return ok },
+	KindNotifications: func(p Provider) bool { _, ok := p.(NotificationProvider); return ok },
+	KindObservability: func(p Provider) bool { _, ok := p.(ObservabilityProvider); return ok },
+}
+
+// Register ajoute p, décrit par info (section, type, forge) ; p doit
+// implémenter l'interface de sa section
+func (r *Registry) Register(info Info, p Provider, isDefault bool) {
+	if !kindOf[info.Kind](p) {
+		panic(fmt.Sprintf("provider %s : pas un provider %s", p.ID(), info.Kind))
+	}
+	info.ID = p.ID()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := r.set[kind]
-	s.items[p.ID()] = p
-	if withDefault[kind] && (isDefault || len(s.items) == 1) {
-		s.def = p.ID()
-	}
+	r.set.index.Add(info, isDefault)
+	r.set.items[info.Kind][info.ID] = p
 }
 
-func (r *Registry) RegisterSCM(p SCMProvider, isDefault bool) { r.register(KindSCM, p, isDefault) }
-func (r *Registry) RegisterCI(p CIProvider, isDefault bool)   { r.register(KindCI, p, isDefault) }
+// Raccourcis (tests, providers simulés) : la forge est lue sur le provider
+func (r *Registry) RegisterSCM(p SCMProvider, isDefault bool) {
+	r.Register(Info{Kind: KindSCM, Platform: p.Platform()}, p, isDefault)
+}
+func (r *Registry) RegisterCI(p CIProvider, isDefault bool) {
+	r.Register(Info{Kind: KindCI, Platform: p.Platform()}, p, isDefault)
+}
 func (r *Registry) RegisterRegistry(p RegistryProvider, isDefault bool) {
-	r.register(KindRegistry, p, isDefault)
+	r.Register(Info{Kind: KindRegistry}, p, isDefault)
 }
 func (r *Registry) RegisterRuntime(p RuntimeProvider, isDefault bool) {
-	r.register(KindRuntime, p, isDefault)
+	r.Register(Info{Kind: KindRuntime, Type: p.Type()}, p, isDefault)
 }
 func (r *Registry) RegisterSecrets(p SecretsProvider, isDefault bool) {
-	r.register(KindSecrets, p, isDefault)
+	r.Register(Info{Kind: KindSecrets, Type: p.Type()}, p, isDefault)
 }
 func (r *Registry) RegisterIdentity(p IdentityProvider, isDefault bool) {
-	r.register(KindIdentity, p, isDefault)
+	r.Register(Info{Kind: KindIdentity, Type: p.Type()}, p, isDefault)
 }
 func (r *Registry) RegisterNotifications(p NotificationProvider) {
-	r.register(KindNotifications, p, false)
+	r.Register(Info{Kind: KindNotifications, Type: p.Type()}, p, false)
 }
 func (r *Registry) RegisterObservability(p ObservabilityProvider) {
-	r.register(KindObservability, p, false)
+	r.Register(Info{Kind: KindObservability, Type: p.Type()}, p, false)
 }
 
-func (r *Registry) current() map[string]*section {
+func (r *Registry) current() *content {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.set
 }
 
-// find : le provider id de la section kind, ou celui par défaut si id est vide
-func (r *Registry) find(kind, id string) (checkable, error) {
-	s := r.current()[kind]
-	if id == "" {
-		id = s.def
+// find : le provider id de la section kind, ou celui par défaut si id est
+// vide, et sa fiche, lus dans un même jeu
+func (c *content) find(kind, id string) (Provider, Info, error) {
+	info, err := c.index.Lookup(kind, id)
+	if err != nil {
+		return nil, Info{}, err
 	}
-	p, ok := s.items[id]
-	if !ok {
-		return nil, fmt.Errorf("%s provider %q not found", kind, id)
-	}
-	return p, nil
+	return c.items[kind][info.ID], info, nil
 }
 
 func get[P any](r *Registry, kind, id string) (P, error) {
-	p, err := r.find(kind, id)
+	p, _, err := r.current().find(kind, id)
 	if err != nil {
 		var zero P
 		return zero, err
@@ -155,50 +219,26 @@ func (r *Registry) Observability(id string) (ObservabilityProvider, error) {
 }
 
 // List : les ids de la section kind, triés
-func (r *Registry) List(kind string) []string { return r.current()[kind].ids() }
-
-func (s *section) ids() []string {
-	ids := make([]string, 0, len(s.items))
-	for id := range s.items {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
+func (r *Registry) List(kind string) []string { return r.current().index.ids(kind) }
 
 // Lookup : ce que l'annuaire sait du provider id de la section kind (vide :
 // celui par défaut). Registry est un Directory.
-func (r *Registry) Lookup(kind, id string) (Info, error) {
-	p, err := r.find(kind, id)
-	if err != nil {
-		return Info{}, err
-	}
-	info := Info{Kind: kind, ID: p.ID(), Default: p.ID() == r.current()[kind].def}
-	if pl, ok := p.(interface{ Platform() string }); ok {
-		info.Platform = pl.Platform()
-	}
-	if t, ok := p.(interface{ Type() string }); ok {
-		info.Type = t.Type()
-	}
-	return info, nil
-}
+func (r *Registry) Lookup(kind, id string) (Info, error) { return r.current().index.Lookup(kind, id) }
 
-// Entry : un provider en place, avec sa section et sa vérification
+// Entry : un provider en place et sa fiche
 type Entry struct {
-	Kind    string
-	ID      string
-	Default bool
-	Check   func() (string, error)
+	Info
+	Provider Provider
 }
 
 // Entries : tous les providers en place, par section puis par id
 func (r *Registry) Entries() []Entry {
-	set := r.current()
+	c := r.current()
 	var out []Entry
 	for _, kind := range Kinds {
-		s := set[kind]
-		for _, id := range s.ids() {
-			out = append(out, Entry{Kind: kind, ID: id, Default: id == s.def, Check: s.items[id].Check})
+		for _, id := range c.index.ids(kind) {
+			p, info, _ := c.find(kind, id) // id vient de l'index
+			out = append(out, Entry{Info: info, Provider: p})
 		}
 	}
 	return out

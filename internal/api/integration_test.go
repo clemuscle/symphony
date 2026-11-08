@@ -124,7 +124,7 @@ func TestIntegration(t *testing.T) {
 			{Name: "production", Runtime: "argocd-k3s", Protected: true},
 		},
 	})
-	runner := tasks.NewRunner(db, providers)
+	runner := tasks.NewRunner(db, providers.CI)
 	runner.PollInterval = 100 * time.Millisecond
 	discovery := gitops.NewDiscoverer(providers, handlers.DiscoveryStore{DB: db, Providers: providers}, syncer.File, syncer.ForceSync)
 	deps := &app.Deps{

@@ -135,7 +135,7 @@ func main() {
 		Syncer:       syncer,
 		Discovery:    discoverer,
 		Stacks:       stackLoader,
-		Runner:       tasks.NewRunner(db, providers),
+		Runner:       tasks.NewRunner(db, providers.CI),
 		Notify:       notify.New(providers, func() *notify.Settings { return live.Get().Notifications }),
 		Security:     security,
 		ConfigStatus: watcher.Status,

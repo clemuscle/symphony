@@ -13,7 +13,6 @@ import (
 	gitlabci "github.com/clemuscle/symphony/internal/provider/ci/gitlabci"
 	keycloakidp "github.com/clemuscle/symphony/internal/provider/identity/keycloak"
 	oidcidp "github.com/clemuscle/symphony/internal/provider/identity/oidc"
-	"github.com/clemuscle/symphony/internal/provider/instrumented"
 	slacknotify "github.com/clemuscle/symphony/internal/provider/notifications/slack"
 	teamsnotify "github.com/clemuscle/symphony/internal/provider/notifications/teams"
 	lokiobs "github.com/clemuscle/symphony/internal/provider/observability/loki"
@@ -37,7 +36,7 @@ type providerType struct {
 	platform                  string // forge d'un SCM, d'un CI ou d'un registry
 	// build crée le provider (définition résolue) et l'enregistre, enveloppé
 	// pour mesurer ses appels (/metrics)
-	build func(def config.ProviderDef, b *builder) error
+	build func(def config.ProviderDef, b *builder) (provider.Provider, error)
 }
 
 // observedBy : clés de chaque runtime qui désignent ses providers
@@ -59,78 +58,67 @@ var providerTypes = map[string]map[string]providerType{
 		"vault": {
 			required: []string{"url"},
 			optional: []string{"namespace", "mount", "kv_version", "token", "role_id", "secret_id", "approle_mount"},
-			build: func(def config.ProviderDef, b *builder) error {
-				p, err := newVault(def)
-				if err == nil {
-					b.reg.RegisterSecrets(instrumented.Secrets(p), def.Default)
-				}
-				return err
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+				return newVault(def)
 			},
 		},
-		"env": {build: func(def config.ProviderDef, b *builder) error {
-			b.reg.RegisterSecrets(instrumented.Secrets(envsecrets.New(def.ID)), def.Default)
-			return nil
+		"env": {build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+			return envsecrets.New(def.ID), nil
 		}},
 	},
 	provider.KindSCM: {
 		"gitlab": {required: []string{"url", "token"}, optional: []string{"namespace"}, platform: provider.PlatformGitLab,
-			build: func(def config.ProviderDef, b *builder) error {
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
 				c := def.Config
-				b.reg.RegisterSCM(instrumented.SCM(gitlabscm.New(def.ID, c["url"], c["token"]).WithNamespace(c["namespace"])), def.Default)
-				return nil
+				return gitlabscm.New(def.ID, c["url"], c["token"]).WithNamespace(c["namespace"]), nil
 			}},
 		"github": {required: []string{"token"}, optional: []string{"org"}, platform: provider.PlatformGitHub,
-			build: func(def config.ProviderDef, b *builder) error {
-				b.reg.RegisterSCM(instrumented.SCM(githubscm.New(def.ID, def.Config["token"], def.Config["org"])), def.Default)
-				return nil
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+				return githubscm.New(def.ID, def.Config["token"], def.Config["org"]), nil
 			}},
 	},
 	provider.KindCI: {
 		"gitlab_ci": {required: []string{"url"}, oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitLab,
-			build: func(def config.ProviderDef, b *builder) error {
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
 				token, err := b.token(def)
-				if err == nil {
-					b.reg.RegisterCI(instrumented.CI(gitlabci.New(def.ID, def.Config["url"], token)), def.Default)
+				if err != nil {
+					return nil, err
 				}
-				return err
+				return gitlabci.New(def.ID, def.Config["url"], token), nil
 			}},
 		"github_actions": {oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitHub,
-			build: func(def config.ProviderDef, b *builder) error {
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
 				token, err := b.token(def)
-				if err == nil {
-					b.reg.RegisterCI(instrumented.CI(githubci.New(def.ID, token)), def.Default)
+				if err != nil {
+					return nil, err
 				}
-				return err
+				return githubci.New(def.ID, token), nil
 			}},
 	},
 	provider.KindRegistry: {
 		"gitlab_registry": {required: []string{"url", "registry_host"}, oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitLab,
-			build: func(def config.ProviderDef, b *builder) error {
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
 				token, err := b.token(def)
-				if err == nil {
-					b.reg.RegisterRegistry(instrumented.Registry(gitlabregistry.New(def.ID, def.Config["url"], def.Config["registry_host"], token)), def.Default)
+				if err != nil {
+					return nil, err
 				}
-				return err
+				return gitlabregistry.New(def.ID, def.Config["url"], def.Config["registry_host"], token), nil
 			}},
 		"ghcr": {optional: []string{"owner"}, oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitHub,
-			build: func(def config.ProviderDef, b *builder) error {
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
 				token, err := b.token(def)
-				if err == nil {
-					b.reg.RegisterRegistry(instrumented.Registry(ghcr.New(def.ID, def.Config["owner"], token)), def.Default)
+				if err != nil {
+					return nil, err
 				}
-				return err
+				return ghcr.New(def.ID, def.Config["owner"], token), nil
 			}},
 	},
 	provider.KindRuntime: {
 		"docker": {
 			optional: slices.Concat([]string{"socket", "health_timeout", "tls_ca", "tls_cert", "tls_key", "public_host",
 				"traefik_domain"}, traefikKeys, observedBy),
-			build: func(def config.ProviderDef, b *builder) error {
-				rt, err := newDocker(def)
-				if err == nil {
-					b.reg.RegisterRuntime(instrumented.Runtime(rt), def.Default)
-				}
-				return err
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+				return newDocker(def)
 			},
 		},
 		"argocd": {
@@ -138,12 +126,8 @@ var providerTypes = map[string]map[string]providerType{
 			optional: append([]string{"scm_ref", "insecure", "branch", "path", "project", "cluster",
 				"namespace", "ingress_domain", "ingress_class", "ingress_port",
 				"secret_store", "secret_store_provider"}, observedBy...),
-			build: func(def config.ProviderDef, b *builder) error {
-				rt, err := newArgoCD(def, b.reg)
-				if err == nil {
-					b.reg.RegisterRuntime(instrumented.Runtime(rt), def.Default)
-				}
-				return err
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+				return newArgoCD(def, b.reg)
 			},
 		},
 	},
@@ -151,68 +135,44 @@ var providerTypes = map[string]map[string]providerType{
 		"oidc": {
 			required: []string{"issuer", "client_id"},
 			optional: []string{"discovery_url", "client_secret", "redirect_url", "groups_claim"},
-			build: func(def config.ProviderDef, b *builder) error {
-				p, err := oidcidp.New(def.ID, oidcSettings(def))
-				if err == nil {
-					b.reg.RegisterIdentity(instrumented.Identity(p), def.Default)
-				}
-				return err
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+				return oidcidp.New(def.ID, oidcSettings(def))
 			},
 		},
 		"keycloak": {
 			required: []string{"url", "realm", "client_id"},
 			optional: []string{"public_url", "client_secret", "redirect_url", "groups_claim",
 				"directory_client_id", "directory_client_secret"},
-			build: func(def config.ProviderDef, b *builder) error {
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
 				c := def.Config
 				// url : Keycloak vu par Symphony, public_url vu par le navigateur
 				// (défaut : url) ; l'annuaire demande un client de service
-				p, err := keycloakidp.New(def.ID, oidcSettings(def), keycloakidp.Config{
+				return keycloakidp.New(def.ID, oidcSettings(def), keycloakidp.Config{
 					URL:                   c["url"],
 					PublicURL:             c["public_url"],
 					Realm:                 c["realm"],
 					DirectoryClientID:     c["directory_client_id"],
 					DirectoryClientSecret: c["directory_client_secret"],
 				})
-				if err == nil {
-					b.reg.RegisterIdentity(instrumented.Identity(p), def.Default)
-				}
-				return err
 			},
 		},
 	},
 	provider.KindNotifications: {
-		"slack": {required: []string{"webhook_url"}, build: func(def config.ProviderDef, b *builder) error {
-			p, err := slacknotify.New(def.ID, def.Config["webhook_url"])
-			if err == nil {
-				b.reg.RegisterNotifications(instrumented.Notifications(p))
-			}
-			return err
+		"slack": {required: []string{"webhook_url"}, build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+			return slacknotify.New(def.ID, def.Config["webhook_url"])
 		}},
-		"teams": {required: []string{"webhook_url"}, build: func(def config.ProviderDef, b *builder) error {
-			p, err := teamsnotify.New(def.ID, def.Config["webhook_url"])
-			if err == nil {
-				b.reg.RegisterNotifications(instrumented.Notifications(p))
-			}
-			return err
+		"teams": {required: []string{"webhook_url"}, build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+			return teamsnotify.New(def.ID, def.Config["webhook_url"])
 		}},
 	},
 	provider.KindObservability: {
 		"prometheus": {required: []string{"url"}, optional: []string{"token", "slo_window"},
-			build: func(def config.ProviderDef, b *builder) error {
-				p, err := prometheusobs.New(def.ID, def.Config["url"], def.Config["token"], def.Config["slo_window"])
-				if err == nil {
-					b.reg.RegisterObservability(instrumented.Observability(p))
-				}
-				return err
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+				return prometheusobs.New(def.ID, def.Config["url"], def.Config["token"], def.Config["slo_window"])
 			}},
 		"loki": {required: []string{"url"}, optional: []string{"token", "tenant"},
-			build: func(def config.ProviderDef, b *builder) error {
-				p, err := lokiobs.New(def.ID, def.Config["url"], def.Config["token"], def.Config["tenant"])
-				if err == nil {
-					b.reg.RegisterObservability(instrumented.Observability(p))
-				}
-				return err
+			build: func(def config.ProviderDef, b *builder) (provider.Provider, error) {
+				return lokiobs.New(def.ID, def.Config["url"], def.Config["token"], def.Config["tenant"])
 			}},
 	},
 }

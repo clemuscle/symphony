@@ -87,43 +87,6 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 	}, nil
 }
 
-func (p *Provider) PushFile(repoPath, branch, filePath, content, commitMsg string) error {
-	encoded := base64.StdEncoding.EncodeToString([]byte(content))
-
-	// Vérifier si le fichier existe pour récupérer le SHA
-	var sha string
-	existing, status, _ := p.api.Do("GET",
-		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), nil)
-	if status == 200 {
-		var f struct {
-			SHA string `json:"sha"`
-		}
-		if err := json.Unmarshal(existing, &f); err != nil {
-			return fmt.Errorf("github pushFile : réponse illisible: %w", err)
-		}
-		sha = f.SHA
-	}
-
-	payload := map[string]any{
-		"message": commitMsg,
-		"content": encoded,
-		"branch":  branch,
-	}
-	if sha != "" {
-		payload["sha"] = sha
-	}
-
-	_, status, err := p.api.Do("PUT",
-		fmt.Sprintf("/repos/%s/contents/%s", repoPath, filePath), payload)
-	if err != nil {
-		return err
-	}
-	if status != 200 && status != 201 {
-		return fmt.Errorf("github pushFile %s: status %d", filePath, status)
-	}
-	return nil
-}
-
 // PushFiles pousse tous les fichiers en un seul commit (API Git : arbre,
 // commit, mise à jour de la branche). Un commit par fichier lancerait un
 // workflow par fichier.

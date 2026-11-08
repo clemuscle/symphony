@@ -46,7 +46,7 @@ func TestTeamRights(t *testing.T) {
 		{Name: "production", Runtime: "docker-local", Protected: true},
 	}
 	stacks := gitops.NewStackLoader(providers, nil, gitops.StackSource{}) // pas de stack : runtimes de la configuration
-	runner := tasks.NewRunner(db, providers)                              // pas démarré : les tâches restent en file
+	runner := tasks.NewRunner(db, providers.CI)                           // pas démarré : les tâches restent en file
 	d := &app.Deps{Providers: providers, DB: db, Stacks: stacks, Runner: runner, Live: app.NewLive(&app.Settings{Environments: envs})}
 	workflows.Register(d)
 

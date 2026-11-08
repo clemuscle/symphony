@@ -28,8 +28,6 @@ type Status struct {
 	// Warnings : la configuration en place est appliquée, mais à corriger
 	// (ancien nom de section…)
 	Warnings []string `json:"warnings"`
-	// Types : type de chaque provider en place, par <section>/<id>
-	Types map[string]string `json:"-"`
 }
 
 // Refusal : une version de la configuration refusée, et pourquoi
@@ -44,18 +42,3 @@ func Revision(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])[:12]
 }
-
-// ProviderTypes : type de chaque provider de la configuration, par
-// <section>/<id> ; le provider de secrets env existe toujours
-func (c *Config) ProviderTypes() map[string]string {
-	types := map[string]string{TypeKey("secrets", "env"): "env"}
-	for _, sec := range c.Providers.Sections() {
-		for _, d := range *sec.Defs {
-			types[TypeKey(sec.Kind, d.ID)] = d.Type
-		}
-	}
-	return types
-}
-
-// TypeKey : la clé de ProviderTypes d'un provider
-func TypeKey(kind, id string) string { return kind + "/" + id }

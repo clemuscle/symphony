@@ -12,12 +12,11 @@ import (
 
 	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
-	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/tasks"
 )
 
 func TestTaskEvents(t *testing.T) {
-	runner := tasks.NewRunner(nil, provider.NewRegistry()) // pas démarré : seul son Hub sert
+	runner := tasks.NewRunner(nil, nil) // pas démarré : seul son Hub sert
 	hub := runner.Hub()
 	srv := httptest.NewServer(TaskEvents(&app.Deps{Runner: runner}))
 	defer srv.Close()

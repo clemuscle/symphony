@@ -111,40 +111,6 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 	}, nil
 }
 
-func (p *Provider) PushFile(repoPath, branch, filePath, content, commitMsg string) error {
-	defer p.lockRepo(repoPath)()
-	encoded := url.PathEscape(repoPath)
-	fileEncoded := url.PathEscape(filePath)
-
-	payload := map[string]any{
-		"branch":         branch,
-		"content":        content,
-		"commit_message": commitMsg,
-	}
-
-	_, status, err := p.api.Do("POST",
-		fmt.Sprintf("/projects/%s/repository/files/%s", encoded, fileEncoded),
-		payload)
-	if err != nil {
-		return err
-	}
-	if status == 400 {
-		// Fichier existe déjà — on met à jour
-		_, status, err = p.api.Do("PUT",
-			fmt.Sprintf("/projects/%s/repository/files/%s", encoded, fileEncoded),
-			payload)
-		if err != nil {
-			return err
-		}
-		if status != 200 {
-			return fmt.Errorf("pushFile PUT %s: status %d", filePath, status)
-		}
-	} else if status != 201 {
-		return fmt.Errorf("pushFile POST %s: status %d", filePath, status)
-	}
-	return nil
-}
-
 // PushFiles pousse les fichiers en un seul commit (API commits). Chaque
 // fichier est d'abord créé ; si certains existent déjà (GitLab répond 400), le
 // commit est refait en les mettant à jour : un redéploiement reste un commit.

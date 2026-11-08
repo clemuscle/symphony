@@ -106,10 +106,6 @@ func (s forgeSCM) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, er
 		HTTPCloneURL: "http://forge/" + path + ".git", DefaultBranch: provider.DefaultBranch}, nil
 }
 
-func (s forgeSCM) PushFile(repo, _, path, content, _ string) error {
-	return s.PushFiles(repo, "main", map[string]string{path: content}, "")
-}
-
 func (s forgeSCM) PushFiles(repo, _ string, files map[string]string, msg string) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()

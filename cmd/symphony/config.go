@@ -175,7 +175,6 @@ func (w *configWatcher) install(raw []byte, cfg *config.Config, c *compiled) {
 		s.AppliedAt = time.Now()
 		s.CheckedAt = s.AppliedAt
 		s.Refused = nil
-		s.Types = cfg.ProviderTypes()
 		s.Warnings = c.warnings
 	})
 }

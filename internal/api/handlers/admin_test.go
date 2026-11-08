@@ -61,15 +61,14 @@ func TestCheckProviders(t *testing.T) {
 func TestAdminStatus(t *testing.T) {
 	forge := fake.NewForge(nil)
 	r := provider.NewRegistry()
-	r.RegisterSCM(instrumented.SCM(forge.SCM()), true)
+	r.Register(provider.Info{Kind: provider.KindSCM, Type: "gitlab"}, instrumented.Wrap(provider.KindSCM, forge.SCM()), true)
 	scm, _ := r.SCM("")
 	scm.GetFileContent("platform/stacks", "main", "absent") // dernier appel : introuvable, pas une panne
 
 	stacks := gitops.NewStackLoader(r, nil, gitops.StackSource{Repo: "platform/stacks", Branch: "main", Path: "stacks", Official: []string{"*"}})
 	syncer := gitops.NewSyncer(r, catalogue.NewStore(), func() ([]gitops.ProjectRef, error) { return nil, nil }, "")
 	status := func() config.Status {
-		return config.Status{Source: "platform/config:symphony.yaml (branche main)", Revision: "abc",
-			Types: map[string]string{"scm/gitlab": "gitlab"}}
+		return config.Status{Source: "platform/config:symphony.yaml (branche main)", Revision: "abc"}
 	}
 
 	rec := httptest.NewRecorder()

@@ -1,6 +1,9 @@
 package config
 
-import "github.com/clemuscle/symphony/internal/environments"
+import (
+	"github.com/clemuscle/symphony/internal/environments"
+	"github.com/clemuscle/symphony/internal/provider"
+)
 
 type Config struct {
 	// Bootstrap : si renseigné, la configuration (providers, catalogue,
@@ -77,14 +80,18 @@ type Section struct {
 	Defs *[]ProviderDef
 }
 
-// Sections : les sections de p, dans l'ordre de construction (celui de
-// provider.Kinds : secrets d'abord, SCM avant les runtimes)
+// Sections : les sections de p, dans l'ordre de construction (provider.Kinds)
 func (p *ProvidersConfig) Sections() []Section {
-	return []Section{
-		{"secrets", &p.Secrets}, {"scm", &p.SCM}, {"ci", &p.CI}, {"registry", &p.Registry},
-		{"runtime", &p.Runtime}, {"identity", &p.Identity}, {"notifications", &p.Notifications},
-		{"observability", &p.Observability},
+	defs := map[string]*[]ProviderDef{
+		provider.KindSecrets: &p.Secrets, provider.KindSCM: &p.SCM, provider.KindCI: &p.CI,
+		provider.KindRegistry: &p.Registry, provider.KindRuntime: &p.Runtime, provider.KindIdentity: &p.Identity,
+		provider.KindNotifications: &p.Notifications, provider.KindObservability: &p.Observability,
 	}
+	out := make([]Section, len(provider.Kinds))
+	for i, kind := range provider.Kinds {
+		out[i] = Section{kind, defs[kind]}
+	}
+	return out
 }
 
 type ProvidersConfig struct {

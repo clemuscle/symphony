@@ -79,7 +79,7 @@ func TestApprovals(t *testing.T) {
 		}
 	}
 
-	runner := tasks.NewRunner(db, providers)
+	runner := tasks.NewRunner(db, providers.CI)
 	d := &app.Deps{Providers: providers, DB: db, Stacks: stacks, Runner: runner, Live: live, Store: catalogue.NewStore(), Notify: notifier}
 	workflows.Register(d)
 	ctx, cancel := context.WithCancel(context.Background())

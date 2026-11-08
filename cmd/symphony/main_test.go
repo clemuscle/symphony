@@ -196,9 +196,12 @@ func TestConfigWatcher(t *testing.T) {
 	content = []byte(v1)
 	w.check()
 	assertSCM("gitlab-a")
+	if ci, err := providers.Lookup(provider.KindCI, "ci-a"); err != nil || ci.Type != "gitlab_ci" || ci.Platform != provider.PlatformGitLab {
+		t.Errorf("ci-a : %+v, %v", ci, err)
+	}
 	st := w.Status()
 	if st.ReadError != "" || st.Refused != nil || st.Revision != config.Revision([]byte(v1)) ||
-		st.Source != "test" || st.Types["ci/ci-a"] != "gitlab_ci" || st.Types["secrets/env"] != "env" {
+		st.Source != "test" {
 		t.Errorf("statut après application = %+v", st)
 	}
 }

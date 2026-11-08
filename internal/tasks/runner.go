@@ -60,9 +60,11 @@ type Definition struct {
 }
 
 type Runner struct {
-	store     Store
-	providers *provider.Registry // résolu à chaque appel : la configuration peut changer
-	hub       *Hub
+	store Store
+	// ci : le provider CI d'id donné, résolu à chaque appel (la configuration
+	// peut changer)
+	ci  func(id string) (provider.CIProvider, error)
+	hub *Hub
 
 	defs  map[string]Definition
 	queue *queue
@@ -86,10 +88,10 @@ type Runner struct {
 	OnApprovalWait func(t database.Task)
 }
 
-func NewRunner(store Store, providers *provider.Registry) *Runner {
+func NewRunner(store Store, ci func(id string) (provider.CIProvider, error)) *Runner {
 	return &Runner{
 		store:           store,
-		providers:       providers,
+		ci:              ci,
 		hub:             NewHub(),
 		defs:            map[string]Definition{},
 		queue:           newQueue(),
@@ -539,7 +541,7 @@ func (r *Runner) Decide(id int64, d Decision) (*database.Task, error) {
 // findPipeline : la pipeline attendue, ou la plus récente du repo créée après
 // le début de l'attente (une minute de marge pour les horloges)
 func (r *Runner) findPipeline(w *database.TaskWait) (*provider.Pipeline, error) {
-	ci, err := r.providers.CI(w.CIProvider)
+	ci, err := r.ci(w.CIProvider)
 	if err != nil {
 		return nil, err
 	}

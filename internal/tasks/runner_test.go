@@ -116,9 +116,7 @@ func (f *fakeCI) ListPipelines(repo string, limit int) ([]provider.Pipeline, err
 
 func newTestRunner(store Store) (*Runner, *fakeCI) {
 	ci := &fakeCI{pipelines: map[string][]provider.Pipeline{}}
-	reg := provider.NewRegistry()
-	reg.RegisterCI(ci, true)
-	return NewRunner(store, reg), ci
+	return NewRunner(store, func(string) (provider.CIProvider, error) { return ci, nil }), ci
 }
 
 // waitFor attend que la tâche id remplisse cond
@@ -359,7 +357,7 @@ func TestRepriseApresRedemarrage(t *testing.T) {
 	// Troisième Symphony : la tâche en attente survit ; le sondage trouve la
 	// pipeline (pas de webhook) et la tâche se termine
 	r3, _ := newTestRunner(store)
-	r3.providers = r2.providers
+	r3.ci = r2.ci
 	r3.Register(def(false))
 	ctx3, stop3 := context.WithCancel(context.Background())
 	defer stop3()

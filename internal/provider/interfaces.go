@@ -17,7 +17,6 @@ type SCMProvider interface {
 	ID() string
 	Platform() string // "gitlab", "github"
 	CreateRepo(req CreateRepoRequest) (*Repo, error)
-	PushFile(repoPath, branch, filePath, content, commitMsg string) error
 	PushFiles(repoPath, branch string, files map[string]string, commitMsg string) error
 	ListRepos() ([]Repo, error)
 	// ListGroupRepos : les repos actifs (ni archivés, ni forks, ni en cours de

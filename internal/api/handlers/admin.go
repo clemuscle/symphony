@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/clemuscle/symphony/internal/app"
-	"github.com/clemuscle/symphony/internal/config"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
@@ -107,9 +106,9 @@ func AdminStatus(d *app.Deps) http.HandlerFunc {
 		entries := providers.Entries()
 		list := make([]providerStatus, 0, len(entries))
 		for _, e := range entries {
-			ps := providerStatus{Kind: e.Kind, ID: e.ID, Type: cfg.Types[config.TypeKey(e.Kind, e.ID)], Default: e.Default}
-			if c, ok := instrumented.Last(e.Kind, e.ID); ok {
-				ps.LastCall = &c
+			ps := providerStatus{Kind: e.Kind, ID: e.ID, Type: e.Type, Default: e.Default}
+			if probed, ok := e.Provider.(interface{ Last() *instrumented.LastCall }); ok {
+				ps.LastCall = probed.Last()
 			}
 			list = append(list, ps)
 		}
@@ -183,7 +182,7 @@ func check(e provider.Entry) providerCheck {
 	done := make(chan outcome, 1)
 	start := time.Now()
 	go func() {
-		detail, err := e.Check()
+		detail, err := e.Provider.Check()
 		done <- outcome{detail, err}
 	}()
 	select {

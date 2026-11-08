@@ -70,29 +70,26 @@ func compile(cfg *config.Config, codec *auth.Codec) (*compiled, error) {
 
 // ─── 1. Annuaire déclaré ────────────────────────────────────────────────────
 
-// declared : les providers que déclare une configuration, d'après ses
-// définitions ; un provider.Directory hors ligne
-type declared map[string]*declaredSection
+// envSecrets : le provider de secrets env, toujours présent
+var envSecrets = provider.Info{Kind: provider.KindSecrets, ID: envSecretsID, Type: "env"}
 
-type declaredSection struct {
-	defs map[string]config.ProviderDef
-	def  string
+// infoOf : ce que l'annuaire sait d'une définition de la section kind
+func infoOf(kind string, def config.ProviderDef) provider.Info {
+	return provider.Info{Kind: kind, ID: def.ID, Type: def.Type, Platform: providerTypes[kind][def.Type].platform}
 }
 
 // declare vérifie les définitions (types et clés connus, ids uniques) et
-// leurs références entre elles (scm_ref, SCM par défaut)
-func declare(cfg *config.Config) (declared, error) {
+// leurs références entre elles (scm_ref, SCM par défaut) ; l'annuaire qui en
+// découle se consulte hors ligne
+func declare(cfg *config.Config) (*provider.Index, error) {
 	if err := validateProviders(cfg.Providers); err != nil {
 		return nil, err
 	}
-	d := declared{}
-	for _, kind := range provider.Kinds {
-		d[kind] = &declaredSection{defs: map[string]config.ProviderDef{}}
-	}
-	d.add(provider.KindSecrets, config.ProviderDef{ID: envSecretsID, Type: "env"})
+	d := provider.NewIndex()
+	d.Add(envSecrets, false)
 	for _, sec := range cfg.Providers.Sections() {
 		for _, def := range *sec.Defs {
-			d.add(sec.Kind, def)
+			d.Add(infoOf(sec.Kind, def), def.Default)
 		}
 	}
 	var errs []error
@@ -111,28 +108,6 @@ func declare(cfg *config.Config) (declared, error) {
 		}
 	}
 	return d, errors.Join(errs...)
-}
-
-func (d declared) add(kind string, def config.ProviderDef) {
-	s := d[kind]
-	s.defs[def.ID] = def
-	// Comme le Registry : le premier, sauf si un autre est marqué default
-	if provider.HasDefault(kind) && (def.Default || len(s.defs) == 1) {
-		s.def = def.ID
-	}
-}
-
-func (d declared) Lookup(kind, id string) (provider.Info, error) {
-	s := d[kind]
-	if id == "" {
-		id = s.def
-	}
-	def, ok := s.defs[id]
-	if !ok {
-		return provider.Info{}, fmt.Errorf("%s provider %q not found", kind, id)
-	}
-	return provider.Info{Kind: kind, ID: id, Type: def.Type, Default: id == s.def,
-		Platform: providerTypes[kind][def.Type].platform}, nil
 }
 
 // ─── 2. Sections ────────────────────────────────────────────────────────────
@@ -252,21 +227,28 @@ const defaultConfigFile = "symphony.yaml"
 // la connaître est signalé (unverifiable) au lieu d'être refusé.
 func build(cfg *config.Config, offline bool) (reg *provider.Registry, resolved *config.Config, unverifiable []unverified, err error) {
 	reg = provider.NewRegistry()
-	if offline {
-		reg.RegisterSecrets(offlineSecrets{envSecretsID, "env"}, false)
-	} else {
-		reg.RegisterSecrets(instrumented.Secrets(envsecrets.New(envSecretsID)), false)
+	register := func(info provider.Info, p provider.Provider, isDefault bool) {
+		if offline && info.Kind == provider.KindSecrets {
+			p = offlineSecrets{info.ID, info.Type} // ne lit rien
+		} else {
+			p = instrumented.Wrap(info.Kind, p)
+		}
+		reg.Register(info, p, isDefault)
 	}
+	register(envSecrets, envsecrets.New(envSecretsID), false)
 	b := &builder{reg: reg, scms: map[string]config.ProviderDef{}}
 	resolved, err = resolveConfig(cfg, reg.Secrets, func(kind string, def, r config.ProviderDef) error {
 		if kind == provider.KindSCM {
 			b.scms[r.ID] = r
 		}
-		err := providerTypes[kind][r.Type].build(r, b)
-		if offline && kind == provider.KindSecrets {
-			reg.RegisterSecrets(offlineSecrets{def.ID, def.Type}, def.Default)
-		}
-		if err != nil && offline && hasSecretRef(def) {
+		p, err := providerTypes[kind][r.Type].build(r, b)
+		switch {
+		case err == nil:
+			register(infoOf(kind, def), p, def.Default)
+		case offline && hasSecretRef(def):
+			if kind == provider.KindSecrets {
+				register(infoOf(kind, def), nil, def.Default)
+			}
 			unverifiable = append(unverifiable, unverified{kind, def.ID})
 			return nil
 		}
