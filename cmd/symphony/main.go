@@ -29,17 +29,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		os.Exit(healthcheck())
 	}
-	// Vérification hors ligne d'une configuration et de stacks
 	if len(os.Args) > 1 && os.Args[1] == "validate" {
 		os.Exit(runValidate(os.Args[2:], os.Stdout))
 	}
 
-	// Logger structuré JSON
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	})))
 
-	// Charger .env
 	if err := godotenv.Load(); err != nil {
 		slog.Info("pas de .env trouvé, utilisation des variables d'environnement")
 	}
@@ -57,7 +54,6 @@ func main() {
 	}
 	slog.Info("configuration chargée", source.desc...)
 
-	// Base de données
 	db, err := database.Connect(database.EnvDSN())
 	if err != nil {
 		slog.Error("connexion DB", "error", err)
