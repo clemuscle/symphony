@@ -81,28 +81,27 @@ func Deploy(d *app.Deps) http.HandlerFunc {
 			return
 		}
 
-		rtID := req.RuntimeProvider
-		approval := false
-		if len(envs) > 0 {
-			env, _, found := envs.Find(req.Environment)
-			switch {
-			case !found:
-				respondError(w, http.StatusBadRequest, "environment requis : "+envNames(envs))
+		// Sans environnements : runtime demandé, sinon celui du projet (choisi
+		// par sa stack), sinon le runtime par défaut
+		rtID, approval := req.RuntimeProvider, false
+		switch {
+		case proj == nil && len(envs) > 0:
+			respondError(w, http.StatusBadRequest, "projet inconnu de Symphony : pas d'environnement")
+			return
+		case proj != nil:
+			env, ok := projectTarget(w, envs, stacks, proj, req.Environment)
+			if !ok {
 				return
-			case env.Protected:
+			}
+			if env.Protected {
 				from, _ := envs.Previous(env.Name)
 				respondError(w, http.StatusForbidden, fmt.Sprintf("%s est protégé : on y promeut une version saine de %s", env.Name, from.Name))
 				return
-			case proj == nil:
-				respondError(w, http.StatusBadRequest, "projet inconnu de Symphony : pas d'environnement")
-				return
 			}
-			rtID, _ = environmentRuntime(envs, stacks, proj, env.Name)
+			if len(envs) > 0 || rtID == "" {
+				rtID = env.Runtime
+			}
 			approval = needsApproval(r, env, proj)
-		} else if rtID == "" && proj != nil {
-			// Sans environnements : runtime demandé, sinon celui du projet
-			// (choisi par sa stack), sinon le runtime par défaut
-			rtID = proj.RTProvider
 		}
 		rt, err := providers.Runtime(rtID)
 		if err != nil {

@@ -28,27 +28,35 @@ func ListEnvironments(d *app.Deps) http.HandlerFunc {
 // projectEnvironments : les environnements avec le runtime du projet dans
 // chacun (celui de sa stack si elle en change, sinon celui de la
 // configuration)
-func projectEnvironments(envs environments.List, stacks *gitops.StackLoader, p *database.Project) []environments.Environment {
-	list := envs
-	out := make([]environments.Environment, len(list))
-	gp, gpErr := stacks.GetStack(p.Stack)
-	for i, e := range list {
-		if gpErr == nil {
-			e.Runtime = gp.RuntimeFor(e.Name, e.Runtime)
+func projectEnvironments(envs environments.List, stacks *gitops.StackLoader, p *database.Project) environments.List {
+	out := make(environments.List, len(envs))
+	stack, stackErr := stacks.GetStack(p.Stack)
+	for i, e := range envs {
+		if stackErr == nil {
+			e.Runtime = stack.RuntimeFor(e.Name, e.Runtime)
 		}
 		out[i] = e
 	}
 	return out
 }
 
-// environmentRuntime : le runtime du projet dans l'environnement env
-func environmentRuntime(envs environments.List, stacks *gitops.StackLoader, p *database.Project, env string) (string, bool) {
-	for _, e := range projectEnvironments(envs, stacks, p) {
-		if e.Name == env {
-			return e.Runtime, true
-		}
+// projectTargets : où le projet se déploie, ses environnements ; sans
+// environnements configurés, un seul, sans nom, sur le runtime du projet
+func projectTargets(envs environments.List, stacks *gitops.StackLoader, p *database.Project) environments.List {
+	if len(envs) == 0 {
+		return environments.List{{Runtime: p.RTProvider}}
 	}
-	return "", false
+	return projectEnvironments(envs, stacks, p)
+}
+
+// projectTarget : l'environnement name du projet (requis s'il y en a de
+// configurés) ; la réponse d'erreur est écrite sinon
+func projectTarget(w http.ResponseWriter, envs environments.List, stacks *gitops.StackLoader, p *database.Project, name string) (environments.Environment, bool) {
+	env, _, found := projectTargets(envs, stacks, p).Find(name)
+	if !found {
+		respondError(w, http.StatusBadRequest, "environment requis : "+envNames(envs))
+	}
+	return env, found
 }
 
 // Promote déploie dans l'environnement to l'image qui tourne, saine, dans
@@ -65,28 +73,24 @@ func Promote(d *app.Deps) http.HandlerFunc {
 			respondError(w, http.StatusBadRequest, "body invalide")
 			return
 		}
-		proj, ok := authorizeProject(w, r, db, name)
+		proj, ok := knownProject(w, r, db, name)
 		if !ok {
 			return
 		}
-		if proj == nil {
-			respondError(w, http.StatusNotFound, "projet introuvable : "+name)
-			return
-		}
-		to, _, found := envs.Find(req.To)
+		targets := projectEnvironments(envs, stacks, proj)
+		to, _, found := targets.Find(req.To)
 		if !found {
 			respondError(w, http.StatusBadRequest, "environnement inconnu : "+req.To)
 			return
 		}
-		from, ok := envs.Previous(to.Name)
+		from, ok := targets.Previous(to.Name)
 		if !ok {
 			respondError(w, http.StatusBadRequest, to.Name+" est le premier environnement : rien à promouvoir")
 			return
 		}
 
 		// L'image qui tourne dans l'environnement précédent, saine
-		fromRT, _ := environmentRuntime(envs, stacks, proj, from.Name)
-		rt, err := providers.Runtime(fromRT)
+		rt, err := providers.Runtime(from.Runtime)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "runtime de "+from.Name+" : "+err.Error())
 			return
@@ -107,12 +111,11 @@ func Promote(d *app.Deps) http.HandlerFunc {
 		image, tag := provider.SplitImage(current.Image, "")
 		// Un tag mobile (latest) ne désigne pas une version : la production
 		// pourrait changer sans nouvelle promotion
-		if tag == "" || tag == "latest" {
+		if provider.MutableTag(tag) {
 			respondError(w, http.StatusConflict, fmt.Sprintf("%s tourne en %s : déployer un tag immuable (sha) en %s pour pouvoir le promouvoir",
 				from.Name, current.Image, from.Name))
 			return
 		}
-		toRT, _ := environmentRuntime(envs, stacks, proj, to.Name)
 		approval := needsApproval(r, to, proj)
 		submit(w, r, runner, db, workflows.KindDeploy, proj.Name, workflows.DeployParams{
 			ProjectName:  proj.Name,
@@ -120,14 +123,14 @@ func Promote(d *app.Deps) http.HandlerFunc {
 			Image:        image,
 			Tag:          tag,
 			Port:         proj.Port,
-			Runtime:      toRT,
+			Runtime:      to.Runtime,
 			Origin:       database.OriginPromotion,
 			PromotedFrom: from.Name,
 			Approval:     approval,
 		}, map[string]any{
 			"promotion": from.Name + " → " + to.Name,
 			"image":     image + ":" + tag,
-			"provider":  toRT,
+			"provider":  to.Runtime,
 			"approval":  approval,
 		})
 	}
@@ -183,26 +186,15 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 			respondError(w, http.StatusBadRequest, "body invalide")
 			return
 		}
-		proj, ok := authorizeProject(w, r, db, name)
+		proj, ok := knownProject(w, r, db, name)
 		if !ok {
 			return
 		}
-		if proj == nil {
-			respondError(w, http.StatusNotFound, "projet introuvable : "+name)
+		env, ok := projectTarget(w, envs, stacks, proj, req.Environment)
+		if !ok {
 			return
 		}
-		env := environments.Environment{}
-		rtID := proj.RTProvider
-		if len(envs) > 0 {
-			e, _, found := envs.Find(req.Environment)
-			if !found {
-				respondError(w, http.StatusBadRequest, "environment requis : "+envNames(envs))
-				return
-			}
-			env = e
-			rtID, _ = environmentRuntime(envs, stacks, proj, env.Name)
-		}
-		rt, err := providers.Runtime(rtID)
+		rt, err := providers.Runtime(env.Runtime)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "runtime : "+err.Error())
 			return
@@ -222,7 +214,7 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 			return
 		}
 		if current == "" && len(history) > 0 {
-			current = history[0].Image + ":" + workflows.OrLatest(history[0].Tag)
+			current = history[0].Image + ":" + provider.OrLatest(history[0].Tag)
 		}
 
 		var target *database.Deployment
@@ -235,7 +227,7 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 				}
 				continue
 			}
-			if ranOnce(*h) && h.Tag != "" && h.Tag != "latest" && h.Image+":"+h.Tag != current {
+			if ranOnce(*h) && !provider.MutableTag(h.Tag) && h.Image+":"+h.Tag != current {
 				target = h
 				break
 			}
@@ -250,8 +242,8 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 		case !ranOnce(*target):
 			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d n'a jamais démarré (%s) : retour refusé", target.ID, target.Status))
 			return
-		case target.Tag == "" || target.Tag == "latest":
-			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d est un tag mobile (%s) : elle ne désigne pas une version", target.ID, workflows.OrLatest(target.Tag)))
+		case provider.MutableTag(target.Tag):
+			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d est un tag mobile (%s) : elle ne désigne pas une version", target.ID, provider.OrLatest(target.Tag)))
 			return
 		}
 		approval := needsApproval(r, env, proj)

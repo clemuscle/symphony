@@ -10,8 +10,6 @@ import (
 
 	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/catalogue"
-	"github.com/clemuscle/symphony/internal/database"
-	"github.com/clemuscle/symphony/internal/environments"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/go-chi/chi/v5"
@@ -103,20 +101,6 @@ func signalQuery(project, env string, svc catalogue.Service, ok bool) provider.S
 	return q
 }
 
-// healthTargets : (environnement, runtime) du projet ; un seul, vide, sans
-// environnements configurés
-func healthTargets(envs environments.List, stacks *gitops.StackLoader, p *database.Project) [][2]string {
-	list := projectEnvironments(envs, stacks, p)
-	if len(list) == 0 {
-		return [][2]string{{"", p.RTProvider}}
-	}
-	out := make([][2]string, len(list))
-	for i, e := range list {
-		out[i] = [2]string{e.Name, e.Runtime}
-	}
-	return out
-}
-
 // ProjectHealth : par environnement du projet, trafic, erreurs, latence et
 // SLO lus dans le provider de métriques de son runtime. Un provider en
 // erreur ne fait pas échouer la réponse : l'environnement porte l'erreur.
@@ -125,21 +109,20 @@ func ProjectHealth(d *app.Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		envs := d.Live.Get().Environments
 		name := chi.URLParam(r, "name")
-		p, err := db.GetProjectByName(name)
-		if err != nil {
-			respondError(w, http.StatusNotFound, "projet introuvable : "+name)
+		p, ok := getProject(w, r, db, name)
+		if !ok {
 			return
 		}
-		svc, ok := store.Get(name)
+		svc, hasFiche := store.Get(name)
 		out := []ServiceHealth{}
-		for _, t := range healthTargets(envs, stacks, p) {
-			env, rt := t[0], t[1]
+		for _, t := range projectTargets(envs, stacks, p) {
+			env, rt := t.Name, t.Runtime
 			b := d.Live.Get().Observability[rt]
 			h := ServiceHealth{Environment: env, Runtime: rt, Metrics: b.Metrics, Logs: b.Logs}
 			if b.Metrics != "" {
-				h.Signals, h.Error = signals(providers, b.Metrics, signalQuery(name, env, svc, ok), r)
+				h.Signals, h.Error = signals(providers, b.Metrics, signalQuery(name, env, svc, hasFiche), r)
 			}
-			if ok {
+			if hasFiche {
 				h.SLO = sloStatus(svc.Spec.SLO, h.Signals)
 			}
 			out = append(out, h)
@@ -176,24 +159,17 @@ func ProjectLogs(d *app.Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		envs := d.Live.Get().Environments
 		name := chi.URLParam(r, "name")
-		proj, ok := authorizeProject(w, r, db, name)
+		proj, ok := knownProject(w, r, db, name)
 		if !ok {
-			return
-		}
-		if proj == nil {
-			respondError(w, http.StatusNotFound, "projet introuvable : "+name)
 			return
 		}
 		q := r.URL.Query()
 		env := q.Get("environment")
-		rt := proj.RTProvider
-		if len(envs) > 0 {
-			var found bool
-			if rt, found = environmentRuntime(envs, stacks, proj, env); !found {
-				respondError(w, http.StatusBadRequest, "environment requis : "+envNames(envs))
-				return
-			}
+		target, ok := projectTarget(w, envs, stacks, proj, env)
+		if !ok {
+			return
 		}
+		rt := target.Runtime
 		id := d.Live.Get().Observability[rt].Logs
 		if id == "" {
 			respondError(w, http.StatusConflict, "pas de provider de journaux pour le runtime "+rt+" (clé logs)")

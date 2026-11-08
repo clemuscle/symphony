@@ -54,7 +54,7 @@ func (d flows) awaitApproval(_ context.Context, x *tasks.Exec, p DeployParams) e
 	if !x.Get("target", &target) {
 		x.Set("target", DeployTarget{
 			Environment:  p.Environment,
-			Image:        p.Image + ":" + OrLatest(p.Tag),
+			Image:        p.Image + ":" + provider.OrLatest(p.Tag),
 			Origin:       p.Origin,
 			PromotedFrom: p.PromotedFrom,
 			Approval:     p.Approval,
@@ -89,9 +89,9 @@ func (d flows) deploy(_ context.Context, x *tasks.Exec, p DeployParams) error {
 		return err
 	}
 	if p.PromotedFrom != "" {
-		x.Progress("promotion %s → %s, %s : %s:%s", p.PromotedFrom, p.Environment, rt.ID(), p.Image, OrLatest(p.Tag))
+		x.Progress("promotion %s → %s, %s : %s:%s", p.PromotedFrom, p.Environment, rt.ID(), p.Image, provider.OrLatest(p.Tag))
 	} else {
-		x.Progress("%s : %s:%s", rt.ID(), p.Image, OrLatest(p.Tag))
+		x.Progress("%s : %s:%s", rt.ID(), p.Image, provider.OrLatest(p.Tag))
 	}
 	deployment, err := rt.Deploy(provider.DeployRequest{
 		Name:        provider.DeploymentName(p.ProjectName, p.Environment),
@@ -207,13 +207,6 @@ func (d flows) metricsPath(project string) string {
 		return p
 	}
 	return ""
-}
-
-func OrLatest(tag string) string {
-	if tag == "" {
-		return "latest"
-	}
-	return tag
 }
 
 // appEnvVars : variables de l'application dans l'environnement env (fiche du

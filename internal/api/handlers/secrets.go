@@ -45,12 +45,8 @@ type ProjectSecrets struct {
 // la réponse d'erreur est écrite sinon
 func projectSecrets(w http.ResponseWriter, r *http.Request, d *app.Deps) (*database.Project, provider.SecretsProvider, bool) {
 	name := chi.URLParam(r, "name")
-	proj, ok := authorizeProject(w, r, d.DB, name)
+	proj, ok := knownProject(w, r, d.DB, name)
 	if !ok {
-		return nil, nil, false
-	}
-	if proj == nil {
-		respondError(w, http.StatusNotFound, "projet introuvable : "+name)
 		return nil, nil, false
 	}
 	id := d.Live.Get().AppSecrets

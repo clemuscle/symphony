@@ -191,13 +191,8 @@ func DeleteProject(d *app.Deps) http.HandlerFunc {
 	db, runner, discovery := d.DB, d.Runner, d.Discovery
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
-		proj, err := db.GetProjectByName(name)
-		if errors.Is(err, sql.ErrNoRows) {
-			respondError(w, http.StatusNotFound, "projet introuvable: "+name)
-			return
-		}
-		if err != nil {
-			internalError(w, r, err)
+		proj, ok := getProject(w, r, db, name)
+		if !ok {
 			return
 		}
 		discovered := proj.DiscoveredFrom != ""
@@ -264,13 +259,8 @@ func GetProjectImage(d *app.Deps) http.HandlerFunc {
 	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
-		proj, err := db.GetProjectByName(name)
-		if errors.Is(err, sql.ErrNoRows) {
-			respondError(w, http.StatusNotFound, "projet introuvable: "+name)
-			return
-		}
-		if err != nil {
-			internalError(w, r, err)
+		proj, ok := getProject(w, r, db, name)
+		if !ok {
 			return
 		}
 		// Projets créés avant le registry provider : registry par défaut
