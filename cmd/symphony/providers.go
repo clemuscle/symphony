@@ -63,20 +63,20 @@ var providerTypes = map[string]map[string]providerType{
 		}},
 	},
 	provider.KindSCM: {
-		"gitlab": {required: []string{"url", "token"}, optional: []string{"namespace"}, platform: "gitlab",
+		"gitlab": {required: []string{"url", "token"}, optional: []string{"namespace"}, platform: provider.PlatformGitLab,
 			build: func(def config.ProviderDef, b *builder) error {
 				c := def.Config
 				b.reg.RegisterSCM(instrumented.SCM(gitlabscm.New(def.ID, c["url"], c["token"]).WithNamespace(c["namespace"])), def.Default)
 				return nil
 			}},
-		"github": {required: []string{"token"}, optional: []string{"org"}, platform: "github",
+		"github": {required: []string{"token"}, optional: []string{"org"}, platform: provider.PlatformGitHub,
 			build: func(def config.ProviderDef, b *builder) error {
 				b.reg.RegisterSCM(instrumented.SCM(githubscm.New(def.ID, def.Config["token"], def.Config["org"])), def.Default)
 				return nil
 			}},
 	},
 	provider.KindCI: {
-		"gitlab_ci": {required: []string{"url"}, oneOf: []string{"token", "scm_ref"}, platform: "gitlab",
+		"gitlab_ci": {required: []string{"url"}, oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitLab,
 			build: func(def config.ProviderDef, b *builder) error {
 				token, err := b.token(def)
 				if err == nil {
@@ -84,7 +84,7 @@ var providerTypes = map[string]map[string]providerType{
 				}
 				return err
 			}},
-		"github_actions": {oneOf: []string{"token", "scm_ref"}, platform: "github",
+		"github_actions": {oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitHub,
 			build: func(def config.ProviderDef, b *builder) error {
 				token, err := b.token(def)
 				if err == nil {
@@ -94,7 +94,7 @@ var providerTypes = map[string]map[string]providerType{
 			}},
 	},
 	provider.KindRegistry: {
-		"gitlab_registry": {required: []string{"url", "registry_host"}, oneOf: []string{"token", "scm_ref"}, platform: "gitlab",
+		"gitlab_registry": {required: []string{"url", "registry_host"}, oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitLab,
 			build: func(def config.ProviderDef, b *builder) error {
 				token, err := b.token(def)
 				if err == nil {
@@ -102,7 +102,7 @@ var providerTypes = map[string]map[string]providerType{
 				}
 				return err
 			}},
-		"ghcr": {optional: []string{"owner"}, oneOf: []string{"token", "scm_ref"}, platform: "github",
+		"ghcr": {optional: []string{"owner"}, oneOf: []string{"token", "scm_ref"}, platform: provider.PlatformGitHub,
 			build: func(def config.ProviderDef, b *builder) error {
 				token, err := b.token(def)
 				if err == nil {

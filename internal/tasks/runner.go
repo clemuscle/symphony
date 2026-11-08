@@ -363,17 +363,6 @@ func (r *Runner) finish(t *database.Task, err error) {
 
 // ─── Attente de pipelines ────────────────────────────────────────────────────
 
-// Statuts de fin d'une pipeline (GitLab CI, GitHub Actions normalisé)
-func pipelineDone(status string) (done, ok bool) {
-	switch status {
-	case "success":
-		return true, true
-	case "failed", "canceled", "cancelled", "skipped":
-		return true, false
-	}
-	return false, false
-}
-
 // PipelineEvent signale l'état d'une pipeline (webhook ou sondage) : les
 // tâches qui l'attendent avancent. Une tâche qui attend « la prochaine
 // pipeline » du repo (PipelineID vide) s'attache à celle-ci.
@@ -395,7 +384,7 @@ func (r *Runner) PipelineEvent(repo, pipelineID, status, webURL string) {
 			w.WebURL = webURL
 		}
 		t.Detail = fmt.Sprintf("pipeline #%s : %s", pipelineID, status)
-		done, ok := pipelineDone(status)
+		done, ok := provider.PipelineDone(status)
 		switch {
 		case !done:
 			r.save(t)
@@ -470,7 +459,7 @@ func (r *Runner) PollOnce() {
 		}
 		if p != nil {
 			r.PipelineEvent(w.Repo, p.ID, p.Status, p.WebURL)
-			if done, _ := pipelineDone(p.Status); done {
+			if done, _ := provider.PipelineDone(p.Status); done {
 				continue
 			}
 		}

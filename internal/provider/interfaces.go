@@ -307,6 +307,34 @@ type Notification struct {
 	Level string // info, success, failure, approval
 }
 
+// Forges : la plateforme d'un SCM, d'un CI ou d'un registry ; un CI ne
+// tourne que sur les repos de sa forge
+const (
+	PlatformGitLab = "gitlab"
+	PlatformGitHub = "github"
+)
+
+// Statuts d'une pipeline (ceux de GitLab CI ; GitHub Actions est traduit)
+const (
+	PipelinePending  = "pending"
+	PipelineRunning  = "running"
+	PipelineSuccess  = "success"
+	PipelineFailed   = "failed"
+	PipelineCanceled = "canceled"
+	PipelineSkipped  = "skipped"
+)
+
+// PipelineDone : la pipeline est finie, et réussie (ok)
+func PipelineDone(status string) (done, ok bool) {
+	switch status {
+	case PipelineSuccess:
+		return true, true
+	case PipelineFailed, PipelineCanceled, PipelineSkipped:
+		return true, false
+	}
+	return false, false
+}
+
 // Niveaux d'une notification
 const (
 	NotifyInfo     = "info"

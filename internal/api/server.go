@@ -33,8 +33,9 @@ func NewServer(d *app.Deps) http.Handler {
 
 	// Webhooks entrants : hors /api/v1, authentifiés par leur secret partagé
 	webhooks := func() *webhook.Settings { return d.Live.Get().Webhooks }
-	r.Post("/webhooks/gitlab", webhook.GitLab(webhooks, d.Runner, d.DB))
-	r.Post("/webhooks/github", webhook.GitHub(webhooks, d.Runner, d.DB))
+	for _, platform := range webhook.Platforms() {
+		r.Post("/webhooks/"+platform, webhook.Handler(platform, webhooks, d.Runner, d.DB))
+	}
 
 	// Connexion OIDC (Backend-for-Frontend : le navigateur ne voit pas de jeton)
 	r.Get("/auth/login", security.Login)

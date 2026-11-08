@@ -31,7 +31,7 @@ func (p *Provider) WithAPIURL(u string) *Provider {
 
 func (p *Provider) ID() string { return p.id }
 
-func (p *Provider) Platform() string { return "github" }
+func (p *Provider) Platform() string { return provider.PlatformGitHub }
 
 // workflowFile : workflow poussé à la création du projet, déclenché par défaut
 const workflowFile = "ci.yml"
@@ -55,7 +55,7 @@ type run struct {
 func (r run) pipeline() provider.Pipeline {
 	pl := provider.Pipeline{
 		ID:        strconv.FormatInt(r.ID, 10),
-		Status:    Normalize(r.Status, r.Conclusion),
+		Status:    forge.GitHubRunStatus(r.Status, r.Conclusion),
 		WebURL:    r.HTMLURL,
 		Ref:       r.HeadBranch,
 		CreatedAt: r.CreatedAt,
@@ -65,28 +65,6 @@ func (r run) pipeline() provider.Pipeline {
 		pl.FinishedAt = &finished
 	}
 	return pl
-}
-
-// Normalize traduit statut et conclusion GitHub en statut Symphony (ceux de
-// GitLab CI) : pending, running, success, failed, canceled, skipped
-func Normalize(status, conclusion string) string {
-	switch status {
-	case "completed":
-		switch conclusion {
-		case "success":
-			return "success"
-		case "cancelled":
-			return "canceled"
-		case "skipped", "neutral":
-			return "skipped"
-		default: // failure, timed_out, startup_failure, action_required, stale
-			return "failed"
-		}
-	case "in_progress":
-		return "running"
-	default: // queued, requested, waiting, pending
-		return "pending"
-	}
 }
 
 // splitRepoPath : "owner/repo[/workflow.yml]" → owner, repo, workflow

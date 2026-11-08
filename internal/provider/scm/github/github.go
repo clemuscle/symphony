@@ -33,7 +33,7 @@ func (p *Provider) WithAPIURL(u string) *Provider {
 
 func (p *Provider) ID() string { return p.id }
 
-func (p *Provider) Platform() string { return "github" }
+func (p *Provider) Platform() string { return provider.PlatformGitHub }
 
 // CreateRepo crée le repo dans l'organisation (Namespace, sinon org), ou
 // dans le compte du jeton. Il est initialisé (README) : l'API Git, qui

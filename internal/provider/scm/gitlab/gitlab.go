@@ -52,7 +52,7 @@ func New(id, baseURL, token string) *Provider {
 
 func (p *Provider) ID() string { return p.id }
 
-func (p *Provider) Platform() string { return "gitlab" }
+func (p *Provider) Platform() string { return provider.PlatformGitLab }
 
 // WithNamespace : groupe par défaut des repos créés (config.namespace)
 func (p *Provider) WithNamespace(ns string) *Provider {

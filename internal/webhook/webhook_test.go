@@ -46,7 +46,7 @@ func TestGitLab(t *testing.T) {
 	sink := &fakeSink{}
 	recorder := &fakeRecorder{updates: map[string]string{}}
 	settings := &Settings{URL: "http://symphony", Secret: "s3cret"}
-	h := GitLab(func() *Settings { return settings }, sink, recorder)
+	h := Handler("gitlab", func() *Settings { return settings }, sink, recorder)
 
 	cases := []struct {
 		name, token, event, body string
@@ -91,7 +91,7 @@ func sign(secret, body string) string {
 func TestGitHub(t *testing.T) {
 	sink := &fakeSink{}
 	recorder := &fakeRecorder{updates: map[string]string{}}
-	h := GitHub(func() *Settings { return &Settings{URL: "http://symphony", Secret: "s3cret"} }, sink, recorder)
+	h := Handler("github", func() *Settings { return &Settings{URL: "http://symphony", Secret: "s3cret"} }, sink, recorder)
 	send := func(signature, event, body string) int {
 		req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
 		req.Header.Set("X-Hub-Signature-256", signature)

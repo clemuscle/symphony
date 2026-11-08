@@ -8,25 +8,6 @@ import (
 	"time"
 )
 
-func TestNormalize(t *testing.T) {
-	cases := map[[2]string]string{
-		{"queued", ""}:                   "pending",
-		{"waiting", ""}:                  "pending",
-		{"in_progress", ""}:              "running",
-		{"completed", "success"}:         "success",
-		{"completed", "failure"}:         "failed",
-		{"completed", "timed_out"}:       "failed",
-		{"completed", "startup_failure"}: "failed",
-		{"completed", "cancelled"}:       "canceled",
-		{"completed", "skipped"}:         "skipped",
-	}
-	for in, want := range cases {
-		if got := Normalize(in[0], in[1]); got != want {
-			t.Errorf("Normalize(%s, %s) = %s, attendu %s", in[0], in[1], got, want)
-		}
-	}
-}
-
 // TestTriggerPipeline : id du run renvoyé par l'API (return_run_details), ou
 // retrouvé dans la liste des runs quand l'API répond 204
 func TestTriggerPipeline(t *testing.T) {
