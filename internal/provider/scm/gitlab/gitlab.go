@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -80,14 +81,6 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 		payload["namespace_id"] = nsID
 	}
 
-	data, status, err := p.api.Do("POST", "/projects", payload)
-	if err != nil {
-		return nil, err
-	}
-	if status != 201 {
-		return nil, fmt.Errorf("gitlab createRepo: status %d — %s", status, string(data))
-	}
-
 	var proj struct {
 		ID                int    `json:"id"`
 		PathWithNamespace string `json:"path_with_namespace"`
@@ -96,8 +89,8 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 		WebURL            string `json:"web_url"`
 		DefaultBranch     string `json:"default_branch"`
 	}
-	if err := json.Unmarshal(data, &proj); err != nil {
-		return nil, fmt.Errorf("gitlab createRepo : réponse illisible: %w", err)
+	if err := p.api.Call("création du repo "+req.Name, "POST", "/projects", payload, &proj); err != nil {
+		return nil, err
 	}
 
 	return &provider.Repo{
@@ -111,54 +104,28 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 	}, nil
 }
 
-// PushFiles pousse les fichiers en un seul commit (API commits). Chaque
-// fichier est d'abord créé ; si certains existent déjà (GitLab répond 400), le
-// commit est refait en les mettant à jour : un redéploiement reste un commit.
+// PushFiles pousse les fichiers en un seul commit (API commits) : un fichier
+// qui existe déjà est mis à jour, les autres créés (l'API veut l'un ou
+// l'autre). Un nouveau repo n'a pas encore de branche : tout est créé.
 func (p *Provider) PushFiles(repoPath, branch string, files map[string]string, commitMsg string) error {
 	defer p.lockRepo(repoPath)()
-	data, status, err := p.commitFiles(repoPath, branch, files, commitMsg, nil)
-	if err != nil {
-		return err
-	}
-	if status == 400 {
-		existing := make(map[string]bool, len(files))
-		for path := range files {
-			ok, err := p.fileExists(repoPath, branch, path)
-			if err != nil {
-				return err
-			}
-			existing[path] = ok
-		}
-		data, status, err = p.commitFiles(repoPath, branch, files, commitMsg, existing)
+	actions := make([]map[string]string, 0, len(files))
+	for path, content := range files {
+		exists, err := p.fileExists(repoPath, branch, path)
 		if err != nil {
 			return err
 		}
-	}
-	if status != 201 {
-		return fmt.Errorf("pushFiles: status %d — %s", status, string(data))
-	}
-	return nil
-}
-
-// commitFiles crée un commit : action update pour les fichiers de existing, create pour les autres
-func (p *Provider) commitFiles(repoPath, branch string, files map[string]string, commitMsg string, existing map[string]bool) ([]byte, int, error) {
-	actions := make([]map[string]string, 0, len(files))
-	for path, content := range files {
 		action := "create"
-		if existing[path] {
+		if exists {
 			action = "update"
 		}
-		actions = append(actions, map[string]string{
-			"action":    action,
-			"file_path": path,
-			"content":   content,
-		})
+		actions = append(actions, map[string]string{"action": action, "file_path": path, "content": content})
 	}
-	return p.api.Do("POST", fmt.Sprintf("/projects/%s/repository/commits", url.PathEscape(repoPath)), map[string]any{
+	return p.api.Call("commit dans "+repoPath, "POST", fmt.Sprintf("/projects/%s/repository/commits", url.PathEscape(repoPath)), map[string]any{
 		"branch":         branch,
 		"commit_message": commitMsg,
 		"actions":        actions,
-	})
+	}, nil)
 }
 
 func (p *Provider) fileExists(repoPath, branch, filePath string) (bool, error) {
@@ -173,7 +140,7 @@ func (p *Provider) fileExists(repoPath, branch, filePath string) (bool, error) {
 	case 404:
 		return false, nil
 	}
-	return false, fmt.Errorf("fichier %s: status %d", filePath, status)
+	return false, p.api.Error("fichier "+filePath, status, nil)
 }
 
 // gitlabProject : un projet dans les listes de l'API
@@ -239,75 +206,40 @@ func (p *Provider) GetFileContent(repoPath, branch, filePath string) (string, er
 		return "", err
 	}
 	if status == 404 {
-		return "", fmt.Errorf("getFile %s: %w", filePath, provider.ErrNotFound)
+		return "", fmt.Errorf("fichier %s : %w", filePath, provider.ErrNotFound)
 	}
 	if status != 200 {
-		return "", fmt.Errorf("getFile %s: status %d", filePath, status)
+		return "", p.api.Error("fichier "+filePath, status, data)
 	}
 	return string(data), nil
 }
 
 func (p *Provider) ListFiles(repoPath, branch, dirPath string) ([]string, error) {
-	const perPage = 100
-	encoded := url.PathEscape(repoPath)
-
-	// Pagination : sans elle, un arbre de plus de 100 entrées serait tronqué
+	items, err := forge.List[struct {
+		Path string `json:"path"`
+		Type string `json:"type"`
+	}](p.api, "dossier "+dirPath, fmt.Sprintf("/projects/%s/repository/tree?path=%s&ref=%s&recursive=true",
+		url.PathEscape(repoPath), url.QueryEscape(dirPath), url.QueryEscape(branch)))
+	if err != nil {
+		return nil, err
+	}
 	var paths []string
-	for page := 1; ; page++ {
-		apiPath := fmt.Sprintf("/projects/%s/repository/tree?path=%s&ref=%s&per_page=%d&page=%d&recursive=true",
-			encoded, url.QueryEscape(dirPath), url.QueryEscape(branch), perPage, page)
-
-		data, status, err := p.api.Do("GET", apiPath, nil)
-		if err != nil {
-			return nil, err
-		}
-		if status == 404 {
-			return nil, fmt.Errorf("listFiles %s: %w", dirPath, provider.ErrNotFound)
-		}
-		if status != 200 {
-			return nil, fmt.Errorf("listFiles %s: status %d — %s", dirPath, status, string(data))
-		}
-
-		var items []struct {
-			Name string `json:"name"`
-			Path string `json:"path"`
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(data, &items); err != nil {
-			return nil, fmt.Errorf("listFiles %s: %w", dirPath, err)
-		}
-
-		for _, item := range items {
-			if item.Type == "blob" {
-				paths = append(paths, item.Path)
-			}
-		}
-		if len(items) < perPage {
-			return paths, nil
+	for _, item := range items {
+		if item.Type == "blob" {
+			paths = append(paths, item.Path)
 		}
 	}
+	return paths, nil
 }
 
 // resolveNamespace : id d'un groupe (ou d'un utilisateur) par son chemin
 // complet, sous-groupes compris (apps/team-a)
 func (p *Provider) resolveNamespace(name string) (int, error) {
-	data, status, err := p.api.Do("GET", "/namespaces/"+url.PathEscape(name), nil)
-	if err != nil {
-		return 0, err
-	}
-	if status == 404 {
-		return 0, fmt.Errorf("namespace %q introuvable: %w", name, provider.ErrNotFound)
-	}
-	if status != 200 {
-		return 0, fmt.Errorf("namespace %q: status %d — %s", name, status, string(data))
-	}
 	var ns struct {
 		ID int `json:"id"`
 	}
-	if err := json.Unmarshal(data, &ns); err != nil {
-		return 0, fmt.Errorf("namespace %q: %w", name, err)
-	}
-	return ns.ID, nil
+	err := p.api.Get(fmt.Sprintf("namespace %q", name), "/namespaces/"+url.PathEscape(name), &ns)
+	return ns.ID, err
 }
 
 func (p *Provider) DeleteFile(repoPath, branch, filePath, commitMsg string) error {
@@ -329,7 +261,7 @@ func (p *Provider) DeleteFile(repoPath, branch, filePath, commitMsg string) erro
 			return provider.ErrNotFound
 		}
 	}
-	return fmt.Errorf("deleteFile %s: status %d — %s", filePath, status, strings.TrimSpace(string(data)))
+	return p.api.Error("suppression de "+filePath, status, data)
 }
 
 // removePermanently supprime pour de bon un projet que GitLab n'a fait que
@@ -338,57 +270,35 @@ func (p *Provider) DeleteFile(repoPath, branch, filePath, commitMsg string) erro
 // jours). La seconde demande doit nommer son nouveau chemin. id : l'id
 // numérique, qui ne change pas avec le renommage.
 func (p *Provider) removePermanently(id int) error {
-	data, status, err := p.api.Do("GET", fmt.Sprintf("/projects/%d", id), nil)
-	if err != nil {
-		return err
-	}
-	if status == 404 {
-		return nil // pas de suppression différée : déjà supprimé
-	}
-	if status != 200 {
-		return fmt.Errorf("deleteRepo: projet %d: status %d — %s", id, status, string(data))
-	}
 	var proj struct {
 		PathWithNamespace   string `json:"path_with_namespace"`
 		MarkedForDeletionOn string `json:"marked_for_deletion_on"`
 	}
-	if err := json.Unmarshal(data, &proj); err != nil {
-		return fmt.Errorf("gitlab removePermanently : réponse illisible: %w", err)
+	err := p.api.Get(fmt.Sprintf("projet %d", id), fmt.Sprintf("/projects/%d", id), &proj)
+	if errors.Is(err, provider.ErrNotFound) || (err == nil && proj.MarkedForDeletionOn == "") {
+		return nil // déjà supprimé, ou pas de suppression différée
 	}
-	if proj.MarkedForDeletionOn == "" {
-		return nil
-	}
-	data, status, err = p.api.Do("DELETE", fmt.Sprintf("/projects/%d?permanently_remove=true&full_path=%s",
-		id, url.QueryEscape(proj.PathWithNamespace)), nil)
 	if err != nil {
 		return err
 	}
-	if status != 202 && status != 204 && status != 404 {
-		return fmt.Errorf("suppression définitive de %s: status %d — %s", proj.PathWithNamespace, status, string(data))
+	err = p.api.Call("suppression définitive de "+proj.PathWithNamespace, "DELETE",
+		fmt.Sprintf("/projects/%d?permanently_remove=true&full_path=%s", id, url.QueryEscape(proj.PathWithNamespace)), nil, nil)
+	if errors.Is(err, provider.ErrNotFound) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 // EnsureWebhook abonne url aux événements de pipeline du projet ; un webhook
 // vers url qui existe déjà reçoit le secret courant
 func (p *Provider) EnsureWebhook(repoPath, hookURL, secret string) error {
 	hooks := "/projects/" + url.PathEscape(repoPath) + "/hooks"
-	data, status, err := p.api.Do("GET", hooks, nil)
-	if err != nil {
-		return err
-	}
-	if status == 404 {
-		return provider.ErrNotFound
-	}
-	if status != 200 {
-		return fmt.Errorf("liste des webhooks: status %d — %s", status, string(data))
-	}
-	var existing []struct {
+	existing, err := forge.List[struct {
 		ID  int64  `json:"id"`
 		URL string `json:"url"`
-	}
-	if err := json.Unmarshal(data, &existing); err != nil {
-		return fmt.Errorf("gitlab createWebhook : réponse illisible: %w", err)
+	}](p.api, "webhooks de "+repoPath, hooks)
+	if err != nil {
+		return err
 	}
 	hook := map[string]any{
 		"url":                     hookURL,
@@ -400,29 +310,16 @@ func (p *Provider) EnsureWebhook(repoPath, hookURL, secret string) error {
 	// Déjà abonné : GitLab ne rend pas le secret, on le réécrit (rotation)
 	for _, h := range existing {
 		if h.URL == hookURL {
-			data, status, err = p.api.Do("PUT", fmt.Sprintf("%s/%d", hooks, h.ID), hook)
-			if err != nil {
-				return err
-			}
-			if status != 200 {
-				return fmt.Errorf("mise à jour du webhook: status %d — %s", status, string(data))
-			}
-			return nil
+			return p.api.Call("mise à jour du webhook", "PUT", fmt.Sprintf("%s/%d", hooks, h.ID), hook, nil)
 		}
 	}
-	data, status, err = p.api.Do("POST", hooks, hook)
-	if err != nil {
-		return err
-	}
-	if status != 201 {
-		return fmt.Errorf("création du webhook: status %d — %s", status, string(data))
-	}
-	return nil
+	return p.api.Call("création du webhook", "POST", hooks, hook, nil)
 }
 
-// DeleteRepo supprime le projet. GitLab refuse tant que le container registry
-// contient des tags : on les supprime d'abord, puis on réessaie le temps que
-// GitLab termine la purge (asynchrone, souvent 2 à 3 min).
+// DeleteRepo supprime le projet. GitLab refuse (400, « registry ») tant que
+// le container registry du projet contient des tags, que le projet ait un
+// provider registry dans Symphony ou non : on les supprime d'abord, puis on
+// réessaie le temps que GitLab termine la purge (asynchrone, 2 à 3 min).
 func (p *Provider) DeleteRepo(repoPath string) error {
 	encoded := url.PathEscape(repoPath)
 
@@ -436,31 +333,25 @@ func (p *Provider) DeleteRepo(repoPath string) error {
 		return provider.ErrNotFound
 	}
 	if status != 200 {
-		return fmt.Errorf("deleteRepo %s: status %d — %s", repoPath, status, string(data))
+		return p.api.Error("projet "+repoPath, status, data)
 	}
 	var proj struct {
 		ID int `json:"id"`
 	}
 	if err := json.Unmarshal(data, &proj); err != nil {
-		return fmt.Errorf("gitlab deleteRepo : réponse illisible: %w", err)
+		return fmt.Errorf("gitlab : projet %s : réponse illisible : %w", repoPath, err)
 	}
 
-	data, status, err = p.api.Do("GET", "/projects/"+encoded+"/registry/repositories", nil)
-	if err != nil {
+	images, err := forge.List[struct {
+		ID int `json:"id"`
+	}](p.api, "registry de "+repoPath, "/projects/"+encoded+"/registry/repositories")
+	if err != nil && !errors.Is(err, provider.ErrNotFound) { // 404 : registry désactivé
 		return err
 	}
-	if status == 200 {
-		var repos []struct {
-			ID int `json:"id"`
-		}
-		if err := json.Unmarshal(data, &repos); err != nil {
-			return fmt.Errorf("gitlab deleteRepo : réponse illisible: %w", err)
-		}
-		for _, r := range repos {
-			if _, st, err := p.api.Do("DELETE",
-				fmt.Sprintf("/projects/%s/registry/repositories/%d", encoded, r.ID), nil); err != nil || st != 202 {
-				return fmt.Errorf("deleteRepo: purge registry %d: status %d %v", r.ID, st, err)
-			}
+	for _, r := range images {
+		if err := p.api.Call("purge du registry de "+repoPath, "DELETE",
+			fmt.Sprintf("/projects/%s/registry/repositories/%d", encoded, r.ID), nil, nil); err != nil {
+			return err
 		}
 	}
 
@@ -478,7 +369,7 @@ func (p *Provider) DeleteRepo(repoPath string) error {
 		case status == 400 && strings.Contains(string(data), "registry") && time.Now().Before(deadline):
 			time.Sleep(5 * time.Second)
 		default:
-			return fmt.Errorf("deleteRepo %s: status %d — %s", repoPath, status, string(data))
+			return p.api.Error("suppression de "+repoPath, status, data)
 		}
 	}
 }

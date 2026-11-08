@@ -3,6 +3,7 @@ package githubactions
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,19 +15,15 @@ import (
 )
 
 type Provider struct {
-	id    string
-	token string
-	api   *forge.Client
+	id  string
+	api *forge.Client
+	// dispatchWait : durée pendant laquelle on cherche le run créé par un
+	// workflow_dispatch quand l'API ne renvoie pas son id
+	dispatchWait time.Duration
 }
 
 func New(id, token string) *Provider {
-	return &Provider{id: id, token: token, api: forge.GitHub(forge.GitHubAPI, token)}
-}
-
-// WithAPIURL : autre API GitHub (tests, GitHub Enterprise)
-func (p *Provider) WithAPIURL(u string) *Provider {
-	p.api = forge.GitHub(u, p.token)
-	return p
+	return &Provider{id: id, api: forge.GitHub(forge.GitHubAPI, token), dispatchWait: 10 * time.Second}
 }
 
 func (p *Provider) ID() string { return p.id }
@@ -80,10 +77,6 @@ func splitRepoPath(repoPath string) (owner, repo, workflow string, err error) {
 	return "", "", "", fmt.Errorf("githubactions: repoPath doit être 'owner/repo[/workflow.yml]', reçu: %s", repoPath)
 }
 
-// dispatchWait : durée pendant laquelle on cherche le run créé par un
-// workflow_dispatch quand l'API ne renvoie pas son id
-var dispatchWait = 10 * time.Second
-
 // TriggerPipeline lance le workflow (workflow_dispatch) avec vars en entrées :
 // le workflow doit les déclarer toutes, sinon GitHub refuse (422). Le run
 // créé est renvoyé ; s'il n'apparaît pas à temps, son ID est vide et
@@ -109,7 +102,7 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 		return nil, err
 	}
 	pending := &provider.Pipeline{
-		Status:    "pending",
+		Status:    provider.PipelinePending,
 		WebURL:    fmt.Sprintf("https://github.com/%s/%s/actions", owner, repo),
 		Ref:       ref,
 		CreatedAt: before,
@@ -129,16 +122,18 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 		}
 	case http.StatusNoContent:
 	default:
-		return nil, fmt.Errorf("github workflow_dispatch %s: status %d — %s", workflow, status, strings.TrimSpace(string(data)))
+		return nil, p.api.Error("workflow_dispatch "+workflow, status, data)
 	}
 
 	// Pas d'id dans la réponse : le run du dispatch apparaît dans la liste
 	// au bout de quelques secondes
-	deadline := time.Now().Add(dispatchWait)
+	deadline := time.Now().Add(p.dispatchWait)
 	for time.Now().Before(deadline) {
 		time.Sleep(2 * time.Second)
 		runs, err := p.runs(owner, repo, "event=workflow_dispatch&branch="+url.QueryEscape(ref)+"&per_page=5")
 		if err != nil {
+			// Le run sera retrouvé par l'attente de la prochaine pipeline du repo
+			slog.Warn("github : run du workflow_dispatch introuvable", "repo", owner+"/"+repo, "error", err)
 			break
 		}
 		for _, r := range runs {
@@ -152,23 +147,11 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 }
 
 func (p *Provider) runs(owner, repo, query string) ([]run, error) {
-	data, status, err := p.api.Do("GET", fmt.Sprintf("/repos/%s/%s/actions/runs?%s", owner, repo, query), nil)
-	if err != nil {
-		return nil, err
-	}
-	if status == http.StatusNotFound {
-		return nil, provider.ErrNotFound
-	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("github listRuns: status %d — %s", status, strings.TrimSpace(string(data)))
-	}
 	var result struct {
 		WorkflowRuns []run `json:"workflow_runs"`
 	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, fmt.Errorf("github listRuns: %w", err)
-	}
-	return result.WorkflowRuns, nil
+	err := p.api.Get("runs de "+owner+"/"+repo, fmt.Sprintf("/repos/%s/%s/actions/runs?%s", owner, repo, query), &result)
+	return result.WorkflowRuns, err
 }
 
 func (p *Provider) GetPipeline(repoPath, pipelineID string) (*provider.Pipeline, error) {
@@ -176,19 +159,9 @@ func (p *Provider) GetPipeline(repoPath, pipelineID string) (*provider.Pipeline,
 	if err != nil {
 		return nil, err
 	}
-	data, status, err := p.api.Do("GET", fmt.Sprintf("/repos/%s/%s/actions/runs/%s", owner, repo, url.PathEscape(pipelineID)), nil)
-	if err != nil {
-		return nil, err
-	}
-	if status == http.StatusNotFound {
-		return nil, provider.ErrNotFound
-	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("github getWorkflowRun: status %d", status)
-	}
 	var r run
-	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, fmt.Errorf("github getWorkflowRun: %w", err)
+	if err := p.api.Get("run "+pipelineID, fmt.Sprintf("/repos/%s/%s/actions/runs/%s", owner, repo, url.PathEscape(pipelineID)), &r); err != nil {
+		return nil, err
 	}
 	pl := r.pipeline()
 	return &pl, nil

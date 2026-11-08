@@ -7,6 +7,7 @@ package loki
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -20,18 +21,19 @@ import (
 type Provider struct {
 	id     string
 	client *observability.Client
-	tenant string // X-Scope-OrgID (Loki multi-tenant), facultatif
 }
 
+// New : tenant (X-Scope-OrgID, Loki multi-tenant) est facultatif
 func New(id, rawURL, token, tenant string) (*Provider, error) {
-	c, err := observability.NewClient(rawURL, token)
+	header := http.Header{}
+	if tenant != "" {
+		header.Set("X-Scope-OrgID", tenant)
+	}
+	c, err := observability.NewClient(rawURL, token, header)
 	if err != nil {
 		return nil, err
 	}
-	if tenant != "" {
-		c.HTTP.Transport = tenantTransport{tenant: tenant}
-	}
-	return &Provider{id: id, client: c, tenant: tenant}, nil
+	return &Provider{id: id, client: c}, nil
 }
 
 func (p *Provider) ID() string   { return p.id }

@@ -271,16 +271,16 @@ func newDocker(def config.ProviderDef) (*dockerrt.Provider, error) {
 			}
 		}
 	}
-	rt, err := dockerrt.NewWithOptions(def.ID, orDefault(c["socket"], "/var/run/docker.sock"), opts)
-	if err != nil {
-		return nil, err
-	}
 	if v := c["health_timeout"]; v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {
 			return nil, fmt.Errorf("health_timeout %q invalide (ex. 90s, 2m)", v)
 		}
-		rt.HealthTimeout = d
+		opts.HealthTimeout = d
+	}
+	rt, err := dockerrt.NewWithOptions(def.ID, orDefault(c["socket"], "/var/run/docker.sock"), opts)
+	if err != nil {
+		return nil, err
 	}
 	return rt, nil
 }

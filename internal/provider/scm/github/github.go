@@ -3,9 +3,7 @@ package github
 import (
 	"cmp"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -15,20 +13,13 @@ import (
 )
 
 type Provider struct {
-	id    string
-	token string
-	org   string
-	api   *forge.Client
+	id  string
+	org string
+	api *forge.Client
 }
 
 func New(id, token, org string) *Provider {
-	return &Provider{id: id, token: token, org: org, api: forge.GitHub(forge.GitHubAPI, token)}
-}
-
-// WithAPIURL : autre API GitHub (tests, GitHub Enterprise)
-func (p *Provider) WithAPIURL(u string) *Provider {
-	p.api = forge.GitHub(u, p.token)
-	return p
+	return &Provider{id: id, org: org, api: forge.GitHub(forge.GitHubAPI, token)}
 }
 
 func (p *Provider) ID() string { return p.id }
@@ -56,14 +47,6 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 		apiPath = "/orgs/" + owner + "/repos"
 	}
 
-	data, status, err := p.api.Do("POST", apiPath, payload)
-	if err != nil {
-		return nil, err
-	}
-	if status != 201 {
-		return nil, fmt.Errorf("github createRepo: status %d — %s", status, string(data))
-	}
-
 	var repo struct {
 		FullName      string `json:"full_name"`
 		Name          string `json:"name"`
@@ -72,8 +55,8 @@ func (p *Provider) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, e
 		SSHURL        string `json:"ssh_url"`
 		DefaultBranch string `json:"default_branch"`
 	}
-	if err := json.Unmarshal(data, &repo); err != nil {
-		return nil, fmt.Errorf("github createRepo : réponse illisible: %w", err)
+	if err := p.api.Call("création du repo "+req.Name, "POST", apiPath, payload, &repo); err != nil {
+		return nil, err
 	}
 
 	return &provider.Repo{
@@ -99,7 +82,7 @@ func (p *Provider) PushFiles(repoPath, branch string, files map[string]string, c
 	// Juste après CreateRepo, le commit initial peut ne pas être encore visible
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
-		if err = p.git("GET", repoPath, "/git/ref/heads/"+branch, nil, http.StatusOK, &ref); err == nil {
+		if err = p.git("GET", repoPath, "/git/ref/heads/"+branch, nil, &ref); err == nil {
 			break
 		}
 		time.Sleep(time.Duration(attempt+1) * time.Second)
@@ -112,7 +95,7 @@ func (p *Provider) PushFiles(repoPath, branch string, files map[string]string, c
 			SHA string `json:"sha"`
 		} `json:"tree"`
 	}
-	if err := p.git("GET", repoPath, "/git/commits/"+ref.Object.SHA, nil, http.StatusOK, &parent); err != nil {
+	if err := p.git("GET", repoPath, "/git/commits/"+ref.Object.SHA, nil, &parent); err != nil {
 		return err
 	}
 
@@ -130,33 +113,21 @@ func (p *Provider) PushFiles(repoPath, branch string, files map[string]string, c
 	}
 	if err := p.git("POST", repoPath, "/git/trees", map[string]any{
 		"base_tree": parent.Tree.SHA, "tree": entries,
-	}, http.StatusCreated, &tree); err != nil {
+	}, &tree); err != nil {
 		return err
 	}
 	if err := p.git("POST", repoPath, "/git/commits", map[string]any{
 		"message": commitMsg, "tree": tree.SHA, "parents": []string{ref.Object.SHA},
-	}, http.StatusCreated, &commit); err != nil {
+	}, &commit); err != nil {
 		return err
 	}
-	return p.git("PATCH", repoPath, "/git/refs/heads/"+branch, map[string]any{"sha": commit.SHA}, http.StatusOK, nil)
+	return p.git("PATCH", repoPath, "/git/refs/heads/"+branch, map[string]any{"sha": commit.SHA}, nil)
 }
 
-// git appelle l'API Git du repo et décode la réponse dans v si le statut est want
-func (p *Provider) git(method, repoPath, path string, body any, want int, v any) error {
-	data, status, err := p.api.Do(method, "/repos/"+repoPath+path, body)
-	if err != nil {
-		return err
-	}
-	if status == http.StatusNotFound {
-		return fmt.Errorf("github %s %s: %w", method, path, provider.ErrNotFound)
-	}
-	if status != want {
-		return fmt.Errorf("github %s %s: status %d — %s", method, path, status, strings.TrimSpace(string(data)))
-	}
-	if v != nil {
-		return json.Unmarshal(data, v)
-	}
-	return nil
+// git appelle l'API du repo (chemin relatif à /repos/<repo>) et décode la
+// réponse dans v (facultatif)
+func (p *Provider) git(method, repoPath, path string, body, v any) error {
+	return p.api.Call(method+" "+path, method, "/repos/"+repoPath+path, body, v)
 }
 
 // githubRepo : un repo dans les listes de l'API
@@ -227,24 +198,12 @@ func (p *Provider) ListGroupRepos(owner string) ([]provider.Repo, error) {
 }
 
 func (p *Provider) GetFileContent(repoPath, branch, filePath string) (string, error) {
-	data, status, err := p.api.Do("GET",
-		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), nil)
-	if err != nil {
-		return "", err
-	}
-	if status == 404 {
-		return "", fmt.Errorf("getFile %s: %w", filePath, provider.ErrNotFound)
-	}
-	if status != 200 {
-		return "", fmt.Errorf("getFile %s: status %d", filePath, status)
-	}
-
 	var f struct {
 		Content  string `json:"content"`
 		Encoding string `json:"encoding"`
 	}
-	if err := json.Unmarshal(data, &f); err != nil {
-		return "", fmt.Errorf("github getFile : réponse illisible: %w", err)
+	if err := p.api.Get("fichier "+filePath, fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), &f); err != nil {
+		return "", err
 	}
 
 	if f.Encoding == "base64" {
@@ -259,25 +218,12 @@ func (p *Provider) GetFileContent(repoPath, branch, filePath string) (string, er
 }
 
 func (p *Provider) ListFiles(repoPath, branch, dirPath string) ([]string, error) {
-	data, status, err := p.api.Do("GET",
-		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, dirPath, branch), nil)
-	if err != nil {
-		return nil, err
-	}
-	if status == 404 {
-		return nil, fmt.Errorf("listFiles %s: %w", dirPath, provider.ErrNotFound)
-	}
-	if status != 200 {
-		return nil, fmt.Errorf("listFiles %s: status %d", dirPath, status)
-	}
-
 	var items []struct {
-		Name string `json:"name"`
 		Path string `json:"path"`
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(data, &items); err != nil {
-		return nil, fmt.Errorf("github listFiles : réponse illisible: %w", err)
+	if err := p.api.Get("dossier "+dirPath, fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, dirPath, branch), &items); err != nil {
+		return nil, err
 	}
 
 	// L'API contents n'est pas récursive : on descend dans les sous-dossiers
@@ -299,33 +245,14 @@ func (p *Provider) ListFiles(repoPath, branch, dirPath string) ([]string, error)
 
 func (p *Provider) DeleteFile(repoPath, branch, filePath, commitMsg string) error {
 	// L'API contents exige le SHA du fichier à supprimer
-	existing, status, err := p.api.Do("GET",
-		fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), nil)
-	if err != nil {
-		return err
-	}
-	if status == 404 {
-		return provider.ErrNotFound
-	}
-	if status != 200 {
-		return fmt.Errorf("github deleteFile %s: status %d", filePath, status)
-	}
 	var f struct {
 		SHA string `json:"sha"`
 	}
-	if err := json.Unmarshal(existing, &f); err != nil {
-		return fmt.Errorf("github deleteFile : réponse illisible: %w", err)
-	}
-
-	_, status, err = p.api.Do("DELETE", fmt.Sprintf("/repos/%s/contents/%s", repoPath, filePath),
-		map[string]any{"message": commitMsg, "sha": f.SHA, "branch": branch})
-	if err != nil {
+	if err := p.api.Get("fichier "+filePath, fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath, filePath, branch), &f); err != nil {
 		return err
 	}
-	if status != 200 {
-		return fmt.Errorf("github deleteFile %s: status %d", filePath, status)
-	}
-	return nil
+	return p.api.Call("suppression de "+filePath, "DELETE", fmt.Sprintf("/repos/%s/contents/%s", repoPath, filePath),
+		map[string]any{"message": commitMsg, "sha": f.SHA, "branch": branch}, nil)
 }
 
 // EnsureWebhook abonne url aux événements workflow_run du repo, signés avec
@@ -338,7 +265,7 @@ func (p *Provider) EnsureWebhook(repoPath, hookURL, secret string) error {
 			URL string `json:"url"`
 		} `json:"config"`
 	}
-	if err := p.git("GET", repoPath, "/hooks", nil, http.StatusOK, &existing); err != nil {
+	if err := p.git("GET", repoPath, "/hooks", nil, &existing); err != nil {
 		return err
 	}
 	config := map[string]string{
@@ -351,28 +278,17 @@ func (p *Provider) EnsureWebhook(repoPath, hookURL, secret string) error {
 		if h.Config.URL == hookURL {
 			return p.git("PATCH", repoPath, fmt.Sprintf("/hooks/%d", h.ID), map[string]any{
 				"config": config, "events": []string{"workflow_run"}, "active": true,
-			}, http.StatusOK, nil)
+			}, nil)
 		}
 	}
 	return p.git("POST", repoPath, "/hooks", map[string]any{
 		"name": "web", "config": config, "events": []string{"workflow_run"}, "active": true,
-	}, http.StatusCreated, nil)
+	}, nil)
 }
 
 // DeleteRepo nécessite un token avec le scope delete_repo
 func (p *Provider) DeleteRepo(repoPath string) error {
-	data, status, err := p.api.Do("DELETE", "/repos/"+repoPath, nil)
-	if err != nil {
-		return err
-	}
-	switch status {
-	case 204:
-		return nil
-	case 404:
-		return provider.ErrNotFound
-	default:
-		return fmt.Errorf("github deleteRepo %s: status %d — %s", repoPath, status, string(data))
-	}
+	return p.api.Call("suppression de "+repoPath, "DELETE", "/repos/"+repoPath, nil, nil)
 }
 
 func (p *Provider) Check() (string, error) {

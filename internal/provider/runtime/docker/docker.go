@@ -2,6 +2,7 @@ package docker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,9 +26,7 @@ type Provider struct {
 	client     *http.Client
 	pullClient *http.Client // pull : peut durer bien plus que 30 s
 
-	// HealthTimeout : attente maximale de l'état healthy d'une image qui a un
-	// HEALTHCHECK, à la bascule
-	HealthTimeout time.Duration
+	healthTimeout time.Duration // Options.HealthTimeout
 
 	publicHost string   // hôte des URL des services publiés par port
 	traefik    *Traefik // nil : services publiés sur un port de l'hôte
@@ -40,7 +39,7 @@ const urlLabel = "symphony.url"
 // ou unix:///…), ou tcp://<hôte:port>, par exemple un proxy de socket qui
 // n'ouvre que l'API utile au runtime
 func New(id, endpoint string) *Provider {
-	p, _ := NewWithOptions(id, endpoint, Options{})
+	p, _ := NewWithOptions(id, endpoint, Options{}) // sans options, rien à refuser
 	return p
 }
 
@@ -84,7 +83,7 @@ func NewWithOptions(id, endpoint string, o Options) (*Provider, error) {
 		client:     &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		pullClient: &http.Client{Timeout: 10 * time.Minute, Transport: transport},
 
-		HealthTimeout: 2 * time.Minute,
+		healthTimeout: cmp.Or(o.HealthTimeout, 2*time.Minute),
 		publicHost:    publicHost,
 		traefik:       o.Traefik,
 	}, nil
@@ -113,7 +112,10 @@ func (p *Provider) Type() string     { return "docker" }
 func (p *Provider) docker(method, path string, body any) ([]byte, int, error) {
 	var buf io.Reader
 	if body != nil {
-		b, _ := json.Marshal(body)
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, 0, fmt.Errorf("docker %s %s : corps : %w", method, path, err)
+		}
 		buf = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, p.base+"/v1.43"+path, buf)
@@ -126,7 +128,10 @@ func (p *Provider) docker(method, path string, body any) ([]byte, int, error) {
 		return nil, 0, fmt.Errorf("docker socket: %w", err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("docker %s %s : lecture : %w", method, path, err)
+	}
 	return data, resp.StatusCode, nil
 }
 
@@ -140,7 +145,10 @@ func (p *Provider) pull(repo, tag string, auth *provider.RegistryAuth) error {
 		return err
 	}
 	if auth != nil {
-		b, _ := json.Marshal(auth)
+		b, err := json.Marshal(auth)
+		if err != nil {
+			return fmt.Errorf("docker pull : identifiants : %w", err)
+		}
 		req.Header.Set("X-Registry-Auth", base64.URLEncoding.EncodeToString(b))
 	}
 	resp, err := p.pullClient.Do(req)
@@ -149,7 +157,7 @@ func (p *Provider) pull(repo, tag string, auth *provider.RegistryAuth) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		data, _ := io.ReadAll(resp.Body)
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)) // message d'erreur seulement : le statut suffit sinon
 		var e struct {
 			Message string `json:"message"`
 		}
@@ -321,7 +329,7 @@ var (
 )
 
 // startAndWatch démarre le container et attend qu'il soit prêt : état
-// healthy si son image a un HEALTHCHECK (dans la limite de HealthTimeout),
+// healthy si son image a un HEALTHCHECK (dans la limite de Options.HealthTimeout),
 // sinon toujours en marche après startupGrace. En cas d'échec, l'erreur
 // contient la fin de ses logs (et du healthcheck).
 func (p *Provider) startAndWatch(id string) error {
@@ -359,8 +367,8 @@ func (p *Provider) startAndWatch(id string) error {
 		case "unhealthy":
 			return p.notReady(id, "healthcheck en échec", h.lastOutput())
 		}
-		if elapsed >= p.HealthTimeout {
-			return p.notReady(id, fmt.Sprintf("toujours %s après %s (health_timeout)", h.Status, p.HealthTimeout), h.lastOutput())
+		if elapsed >= p.healthTimeout {
+			return p.notReady(id, fmt.Sprintf("toujours %s après %s (health_timeout)", h.Status, p.healthTimeout), h.lastOutput())
 		}
 	}
 }

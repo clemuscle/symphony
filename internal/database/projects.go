@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/provider"
 	"log/slog"
 	"time"
+
+	"github.com/clemuscle/symphony/internal/provider"
 )
 
 type Project struct {

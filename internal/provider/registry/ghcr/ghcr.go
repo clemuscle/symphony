@@ -22,7 +22,7 @@ const host = "ghcr.io"
 type Provider struct {
 	id      string
 	owner   string // propriétaire par défaut des images (si repoPath n'en a pas)
-	token   string
+	token   string // mot de passe des pulls (Auth)
 	api     *forge.Client
 	mu      sync.Mutex
 	login   string            // utilisateur du jeton, lu au premier besoin
@@ -31,12 +31,6 @@ type Provider struct {
 
 func New(id, owner, token string) *Provider {
 	return &Provider{id: id, owner: owner, token: token, api: forge.GitHub(forge.GitHubAPI, token), ownerOf: map[string]string{}}
-}
-
-// WithAPIURL : autre API GitHub (tests, GitHub Enterprise)
-func (p *Provider) WithAPIURL(u string) *Provider {
-	p.api = forge.GitHub(u, p.token)
-	return p
 }
 
 func (p *Provider) ID() string { return p.id }

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Options : un hôte Docker de production. TLS : l'API distante en
@@ -18,6 +19,9 @@ type Options struct {
 	TLSCA, TLSCert, TLSKey string // PEM ; les trois ensemble
 	PublicHost             string // défaut localhost
 	Traefik                *Traefik
+	// HealthTimeout : attente maximale de l'état healthy d'une image qui a un
+	// HEALTHCHECK, à la bascule (défaut 2 min)
+	HealthTimeout time.Duration
 }
 
 // Traefik : routage par labels vers https://<déploiement>.<Domain>

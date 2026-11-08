@@ -332,7 +332,10 @@ func (p *Provider) currentToken(forceLogin bool) (string, error) {
 func (p *Provider) do(method, path, token string, body any) ([]byte, int, error) {
 	var buf io.Reader
 	if body != nil {
-		b, _ := json.Marshal(body)
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, 0, fmt.Errorf("vault %s : corps : %w", path, err)
+		}
 		buf = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, p.cfg.URL+path, buf)
@@ -353,7 +356,10 @@ func (p *Provider) do(method, path, token string, body any) ([]byte, int, error)
 		return nil, 0, fmt.Errorf("vault: %w", err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("vault %s : lecture : %w", path, err)
+	}
 	return data, resp.StatusCode, nil
 }
 
@@ -371,18 +377,7 @@ func vaultErrors(body []byte) string {
 // Check : le jeton (fourni ou obtenu par AppRole) est valide
 // (GET /v1/auth/token/lookup-self, permis par la policy default)
 func (p *Provider) Check() (string, error) {
-	token, err := p.currentToken(false)
-	if err != nil {
-		return "", err
-	}
-	body, status, err := p.do("GET", "/v1/auth/token/lookup-self", token, nil)
-	if err == nil && status == http.StatusForbidden && p.cfg.Token == "" {
-		// Jeton AppRole révoqué entre-temps : nouvelle connexion
-		if token, err = p.currentToken(true); err != nil {
-			return "", err
-		}
-		body, status, err = p.do("GET", "/v1/auth/token/lookup-self", token, nil)
-	}
+	body, status, err := p.call("GET", "/v1/auth/token/lookup-self", nil)
 	if err != nil {
 		return "", err
 	}
@@ -394,6 +389,8 @@ func (p *Provider) Check() (string, error) {
 			DisplayName string `json:"display_name"`
 		} `json:"data"`
 	}
-	json.Unmarshal(body, &resp)
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return "", fmt.Errorf("vault %s : réponse illisible : %w", p.cfg.URL, err)
+	}
 	return fmt.Sprintf("connecté en tant que %s sur %s", resp.Data.DisplayName, p.cfg.URL), nil
 }

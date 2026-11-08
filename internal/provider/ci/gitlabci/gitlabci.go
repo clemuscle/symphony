@@ -1,7 +1,6 @@
 package gitlabci
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -37,24 +36,15 @@ func (p *Provider) TriggerPipeline(repoPath, ref string, vars map[string]string)
 		variables = append(variables, map[string]string{"key": k, "value": v})
 	}
 
-	data, status, err := p.api.Do("POST",
-		fmt.Sprintf("/projects/%s/pipeline", encoded),
-		map[string]any{"ref": ref, "variables": variables})
-	if err != nil {
-		return nil, err
-	}
-	if status != 201 {
-		return nil, fmt.Errorf("triggerPipeline: status %d — %s", status, string(data))
-	}
-
 	var result struct {
 		ID     int    `json:"id"`
 		Status string `json:"status"`
 		WebURL string `json:"web_url"`
 		Ref    string `json:"ref"`
 	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, fmt.Errorf("gitlab triggerPipeline : réponse illisible: %w", err)
+	if err := p.api.Call("pipeline de "+repoPath, "POST", fmt.Sprintf("/projects/%s/pipeline", encoded),
+		map[string]any{"ref": ref, "variables": variables}, &result); err != nil {
+		return nil, err
 	}
 
 	return &provider.Pipeline{
@@ -95,12 +85,6 @@ func (p *Provider) ListPipelines(repoPath string, limit int) ([]provider.Pipelin
 		limit = 20
 	}
 	encoded := url.PathEscape(repoPath)
-	data, _, err := p.api.Do("GET",
-		fmt.Sprintf("/projects/%s/pipelines?per_page=%d&order_by=id&sort=desc", encoded, limit), nil)
-	if err != nil {
-		return nil, err
-	}
-
 	var results []struct {
 		ID        int       `json:"id"`
 		Status    string    `json:"status"`
@@ -108,8 +92,9 @@ func (p *Provider) ListPipelines(repoPath string, limit int) ([]provider.Pipelin
 		Ref       string    `json:"ref"`
 		CreatedAt time.Time `json:"created_at"`
 	}
-	if err := json.Unmarshal(data, &results); err != nil {
-		return nil, fmt.Errorf("gitlab listPipelines : réponse illisible: %w", err)
+	if err := p.api.Get("pipelines de "+repoPath,
+		fmt.Sprintf("/projects/%s/pipelines?per_page=%d&order_by=id&sort=desc", encoded, limit), &results); err != nil {
+		return nil, err
 	}
 
 	pipelines := make([]provider.Pipeline, len(results))

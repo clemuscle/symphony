@@ -102,23 +102,29 @@ func (c *Client) Error(what string, status int, body []byte) error {
 	return provider.CheckStatus(c.name+" : "+what, status, body)
 }
 
-// Get : GET path décodé dans out ; ErrNotFound sur 404, Error sinon
-func (c *Client) Get(what, path string, out any) error {
-	data, status, err := c.Do("GET", path, nil)
-	if err != nil {
+// Call : un appel dont la réponse attendue est un succès (2xx), décodée dans
+// out s'il n'est pas nil ; ErrNotFound sur 404, Error sur un autre statut.
+// what dit ce qui était demandé.
+func (c *Client) Call(what, method, path string, body, out any) error {
+	data, status, err := c.Do(method, path, body)
+	switch {
+	case err != nil:
 		return err
-	}
-	if status == http.StatusNotFound {
+	case status == http.StatusNotFound:
 		return fmt.Errorf("%s : %w", what, provider.ErrNotFound)
-	}
-	if status != http.StatusOK {
+	case status < 200 || status > 299:
 		return c.Error(what, status, data)
+	case out == nil || len(data) == 0:
+		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("%s : %s : réponse illisible : %w", c.name, what, err)
 	}
 	return nil
 }
+
+// Get : Call d'un GET
+func (c *Client) Get(what, path string, out any) error { return c.Call(what, "GET", path, nil, out) }
 
 // User : l'utilisateur du jeton (GET /user), ce que vérifie Check
 func (c *Client) User() (string, error) {

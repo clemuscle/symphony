@@ -35,35 +35,45 @@ func Selector(s provider.Service) string {
 
 // Client : appels HTTP authentifiés à un Prometheus ou un Loki
 type Client struct {
-	Base  string
-	Token string // Bearer, facultatif
-	HTTP  *http.Client
+	base   string
+	header http.Header // Authorization (jeton, facultatif) et en-têtes propres au service
+	http   *http.Client
 }
 
-func NewClient(raw, token string) (*Client, error) {
+// NewClient : token (Bearer) est facultatif ; header : en-têtes ajoutés à
+// chaque requête (tenant Loki…), nil sinon
+func NewClient(raw, token string, header http.Header) (*Client, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("url %q : URL http(s) attendue", raw)
 	}
-	return &Client{Base: strings.TrimRight(raw, "/"), Token: token, HTTP: &http.Client{Timeout: 15 * time.Second}}, nil
+	h := header.Clone()
+	if h == nil {
+		h = http.Header{}
+	}
+	if token != "" {
+		h.Set("Authorization", "Bearer "+token)
+	}
+	return &Client{base: strings.TrimRight(raw, "/"), header: h, http: &http.Client{Timeout: 15 * time.Second}}, nil
 }
 
 // Get : GET path?params ; une réponse hors 2xx est une erreur lisible
 func (c *Client) Get(service, path string, params url.Values) ([]byte, error) {
-	req, err := http.NewRequest("GET", c.Base+path+"?"+params.Encode(), nil)
+	req, err := http.NewRequest("GET", c.base+path+"?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	resp, err := c.HTTP.Do(req)
+	req.Header = c.header.Clone()
+	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s injoignable : %w", service, c.Base, err)
+		return nil, fmt.Errorf("%s %s injoignable : %w", service, c.base, err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err := provider.CheckStatus(service+" "+c.Base, resp.StatusCode, body); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("%s %s : lecture : %w", service, c.base, err)
+	}
+	if err := provider.CheckStatus(service+" "+c.base, resp.StatusCode, body); err != nil {
 		return nil, err
 	}
 	return body, nil

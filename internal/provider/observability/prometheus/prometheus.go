@@ -27,7 +27,7 @@ type Provider struct {
 // New : url de Prometheus vu par Symphony, jeton Bearer facultatif, fenêtre
 // des SLO (durée PromQL, défaut 30d)
 func New(id, rawURL, token, window string) (*Provider, error) {
-	c, err := observability.NewClient(rawURL, token)
+	c, err := observability.NewClient(rawURL, token, nil)
 	if err != nil {
 		return nil, err
 	}

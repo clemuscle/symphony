@@ -21,7 +21,6 @@ type Forge struct {
 	mu        sync.Mutex
 	files     map[string]map[string]string // repo → chemin → contenu
 	pipelines map[string][]provider.Pipeline
-	webhooks  map[string]string // repo → url
 	Registry  *Registry
 	pushes    int
 }
@@ -30,7 +29,6 @@ func NewForge(reg *Registry) *Forge {
 	return &Forge{
 		files:     map[string]map[string]string{},
 		pipelines: map[string][]provider.Pipeline{},
-		webhooks:  map[string]string{},
 		Registry:  reg,
 	}
 }
@@ -78,7 +76,7 @@ func (f *Forge) push(repo string, files map[string]string) {
 	id := fmt.Sprint(f.pushes)
 	now := time.Now()
 	f.pipelines[repo] = append([]provider.Pipeline{{
-		ID: id, Status: "success", Ref: "main", CreatedAt: now, FinishedAt: &now,
+		ID: id, Status: provider.PipelineSuccess, Ref: provider.DefaultBranch, CreatedAt: now, FinishedAt: &now,
 		WebURL: "http://forge/" + repo + "/-/pipelines/" + id,
 	}}, f.pipelines[repo]...)
 	if f.Registry != nil {
@@ -89,7 +87,7 @@ func (f *Forge) push(repo string, files map[string]string) {
 type forgeSCM struct{ f *Forge }
 
 func (s forgeSCM) ID() string       { return "gitlab" }
-func (s forgeSCM) Platform() string { return "gitlab" }
+func (s forgeSCM) Platform() string { return provider.PlatformGitLab }
 
 func (s forgeSCM) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, error) {
 	s.f.mu.Lock()
@@ -188,17 +186,12 @@ func (s forgeSCM) DeleteRepo(repo string) error {
 	return nil
 }
 
-func (s forgeSCM) EnsureWebhook(repo, url, _ string) error {
-	s.f.mu.Lock()
-	defer s.f.mu.Unlock()
-	s.f.webhooks[repo] = url
-	return nil
-}
+func (s forgeSCM) EnsureWebhook(_, _, _ string) error { return nil }
 
 type forgeCI struct{ f *Forge }
 
 func (c forgeCI) ID() string                            { return "gitlab-ci" }
-func (c forgeCI) Platform() string                      { return "gitlab" }
+func (c forgeCI) Platform() string                      { return provider.PlatformGitLab }
 func (c forgeCI) ConfigFile() string                    { return ".gitlab-ci.yml" }
 func (c forgeCI) PipelinesURL(repoWebURL string) string { return repoWebURL + "/-/pipelines" }
 
