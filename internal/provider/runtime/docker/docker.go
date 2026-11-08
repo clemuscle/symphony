@@ -488,6 +488,20 @@ func (p *Provider) Restart(deploymentID string) error {
 	return nil
 }
 
+// containerStatus : état Docker d'un conteneur → statut commun aux runtimes
+func containerStatus(state string) string {
+	switch state {
+	case "running":
+		return provider.DeploymentRunning
+	case "created", "restarting":
+		return provider.DeploymentDeploying
+	case "paused", "exited":
+		return provider.DeploymentStopped
+	default: // dead, removing
+		return provider.DeploymentError
+	}
+}
+
 func (p *Provider) Status(deploymentID string) (*provider.Deployment, error) {
 	info, err := p.inspect(deploymentID)
 	if err != nil {
@@ -502,7 +516,7 @@ func (p *Provider) Status(deploymentID string) (*provider.Deployment, error) {
 		Project:     orName(info.Config.Labels[provider.DockerProjectLabel], name),
 		Environment: info.Config.Labels[provider.DockerEnvLabel],
 		Image:       info.Config.Image,
-		Status:      info.State.Status,
+		Status:      containerStatus(info.State.Status),
 		Port:        info.hostPort(),
 		CreatedAt:   info.Created,
 	}
@@ -556,7 +570,7 @@ func (p *Provider) List() ([]provider.Deployment, error) {
 			Project:     orName(c.Labels[provider.DockerProjectLabel], name),
 			Environment: c.Labels[provider.DockerEnvLabel],
 			Image:       c.Image,
-			Status:      c.State,
+			Status:      containerStatus(c.State),
 			URL:         depURL,
 			Port:        port,
 			CreatedAt:   time.Unix(c.Created, 0),

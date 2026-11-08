@@ -167,7 +167,7 @@ func StopDeployment(d *app.Deps) http.HandlerFunc {
 
 		db.UpdateDeploymentStatus(id, database.ReleaseStopped)
 		audit(db, r, "stop_deployment", id, nil)
-		respond(w, http.StatusOK, map[string]string{"status": "stopped", "id": id})
+		respond(w, http.StatusOK, map[string]string{"status": provider.DeploymentStopped, "id": id})
 	}
 }
 

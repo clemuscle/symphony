@@ -243,9 +243,8 @@ h2 { font-size: 22px; font-weight: 700; }
 .deploy-name { font-weight: 600; font-size: 15px; }
 .status { font-size: 12px; padding: 3px 10px; border-radius: 20px; font-weight: 500; }
 .status.running { background: #f0fff4; color: #276749; }
-.status.exited { background: #f4f4f4; color: #888; }
-.status.paused, .status.deploying { background: #fffbeb; color: #92400e; }
 .status.stopped { background: #f4f4f4; color: #888; }
+.status.deploying { background: #fffbeb; color: #92400e; }
 .status.error { background: #fff5f5; color: #c53030; }
 .deploy-runtime { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .runtime, .gitops { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: #f4f4f8; color: #555; }

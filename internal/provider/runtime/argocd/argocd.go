@@ -595,15 +595,15 @@ func (p *Provider) deployment(app application) provider.Deployment {
 func deploymentStatus(health string, stopped bool) string {
 	switch {
 	case stopped:
-		return "stopped"
+		return provider.DeploymentStopped
 	case health == "Healthy":
-		return "running"
+		return provider.DeploymentRunning
 	case health == "Progressing", health == "Missing", health == "":
-		return "deploying" // Missing : ressources pas encore créées
+		return provider.DeploymentDeploying // Missing : ressources pas encore créées
 	case health == "Suspended":
-		return "stopped"
+		return provider.DeploymentStopped
 	default:
-		return "error" // Degraded, Unknown
+		return provider.DeploymentError // Degraded, Unknown
 	}
 }
 

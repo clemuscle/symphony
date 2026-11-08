@@ -178,11 +178,11 @@ func (d flows) waitRunning(ctx context.Context, x *tasks.Exec, p DeployParams) (
 			x.Progress("%s", st.Status)
 		}
 		switch st.Status {
-		case "running":
+		case provider.DeploymentRunning:
 			st.Provider = rt.ID()
 			x.Set("deployment", st)
 			return nil
-		case "error", "exited", "dead":
+		case provider.DeploymentError, provider.DeploymentStopped:
 			return fmt.Errorf("le service ne démarre pas (%s)", x.Task().Detail)
 		}
 		if time.Now().After(deadline) {

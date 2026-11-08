@@ -335,6 +335,14 @@ func PipelineDone(status string) (done, ok bool) {
 	return false, false
 }
 
+// Statuts d'un déploiement, communs aux runtimes
+const (
+	DeploymentDeploying = "deploying"
+	DeploymentRunning   = "running"
+	DeploymentStopped   = "stopped"
+	DeploymentError     = "error"
+)
+
 // Niveaux d'une notification
 const (
 	NotifyInfo     = "info"

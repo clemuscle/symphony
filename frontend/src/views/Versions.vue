@@ -169,6 +169,6 @@ h2 { font-size: 22px; font-weight: 700; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e0; display: inline-block; }
 .dot.running { background: #38a169; }
 .dot.deploying { background: #d69e2e; }
-.dot.error, .dot.exited, .dot.failed { background: #e53e3e; }
+.dot.error, .dot.failed { background: #e53e3e; }
 .dot.stopped { background: #a0aec0; }
 </style>

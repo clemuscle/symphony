@@ -312,7 +312,7 @@ func (r *Runtime) Deploy(req provider.DeployRequest) (*provider.Deployment, erro
 	}
 	d := provider.Deployment{
 		ID: req.Name, Name: req.Name, Project: req.Project, Environment: req.Environment,
-		Image: image, Status: "running", URL: "http://" + req.Name + ".test", CreatedAt: time.Now(),
+		Image: image, Status: provider.DeploymentRunning, URL: "http://" + req.Name + ".test", CreatedAt: time.Now(),
 	}
 	r.deps[req.Name] = d
 	r.LastEnv[req.Name] = req.EnvVars
@@ -333,8 +333,8 @@ func (r *Runtime) set(id, status string) error {
 	return nil
 }
 
-func (r *Runtime) Stop(id string) error    { return r.set(id, "stopped") }
-func (r *Runtime) Restart(id string) error { return r.set(id, "running") }
+func (r *Runtime) Stop(id string) error    { return r.set(id, provider.DeploymentStopped) }
+func (r *Runtime) Restart(id string) error { return r.set(id, provider.DeploymentRunning) }
 
 func (r *Runtime) Status(id string) (*provider.Deployment, error) {
 	r.mu.Lock()

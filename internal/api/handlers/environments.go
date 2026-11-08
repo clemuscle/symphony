@@ -100,7 +100,7 @@ func Promote(d *app.Deps) http.HandlerFunc {
 			providerError(w, r, "état du déploiement en "+from.Name, err)
 			return
 		}
-		if current.Status != "running" || current.Image == "" {
+		if current.Status != provider.DeploymentRunning || current.Image == "" {
 			respondError(w, http.StatusConflict, fmt.Sprintf("le déploiement en %s n'est pas sain (%s) : promotion refusée", from.Name, current.Status))
 			return
 		}
