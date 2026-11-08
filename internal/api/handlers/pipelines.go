@@ -2,9 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
-	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/go-chi/chi/v5"
 )

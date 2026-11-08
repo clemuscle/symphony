@@ -1,4 +1,4 @@
-package handlers
+package workflows
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
@@ -17,10 +18,10 @@ import (
 
 // ─── Déployer ────────────────────────────────────────────────────────────────
 
-// deployParams : demande validée (Deploy, Promote, Rollback). Pas de
+// DeployParams : demande validée (Deploy, Promote, Rollback). Pas de
 // variables ici : elles sont lues dans la fiche au moment du déploiement, et
 // les secrets résolus à ce moment-là, jamais enregistrés.
-type deployParams struct {
+type DeployParams struct {
 	ProjectName  string `json:"project_name"`
 	Environment  string `json:"environment,omitempty"`
 	Image        string `json:"image"`
@@ -35,9 +36,9 @@ type deployParams struct {
 	Approval bool `json:"approval,omitempty"`
 }
 
-// deployTarget : résultat « target » d'une tâche de déploiement, lu par
+// DeployTarget : résultat « target » d'une tâche de déploiement, lu par
 // l'activité et les approbations
-type deployTarget struct {
+type DeployTarget struct {
 	Environment  string `json:"environment,omitempty"`
 	Image        string `json:"image"`
 	Origin       string `json:"origin,omitempty"`
@@ -48,16 +49,12 @@ type deployTarget struct {
 // awaitApproval : première étape d'un déploiement. Sans approbation requise,
 // elle passe aussitôt ; sinon la tâche attend qu'un lead de l'équipe (ou un
 // admin) l'approuve ou la refuse (Runner.Decide).
-func (d TaskDeps) awaitApproval(_ context.Context, x *tasks.Exec) error {
-	var p deployParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
-	var target deployTarget
+func (d flows) awaitApproval(_ context.Context, x *tasks.Exec, p DeployParams) error {
+	var target DeployTarget
 	if !x.Get("target", &target) {
-		x.Set("target", deployTarget{
+		x.Set("target", DeployTarget{
 			Environment:  p.Environment,
-			Image:        p.Image + ":" + orLatest(p.Tag),
+			Image:        p.Image + ":" + OrLatest(p.Tag),
 			Origin:       p.Origin,
 			PromotedFrom: p.PromotedFrom,
 			Approval:     p.Approval,
@@ -70,11 +67,7 @@ func (d TaskDeps) awaitApproval(_ context.Context, x *tasks.Exec) error {
 	return nil
 }
 
-func (d TaskDeps) deploy(_ context.Context, x *tasks.Exec) error {
-	var p deployParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) deploy(_ context.Context, x *tasks.Exec, p DeployParams) error {
 	var done provider.Deployment
 	if x.Get("deployment", &done) {
 		return nil
@@ -96,9 +89,9 @@ func (d TaskDeps) deploy(_ context.Context, x *tasks.Exec) error {
 		return err
 	}
 	if p.PromotedFrom != "" {
-		x.Progress("promotion %s → %s, %s : %s:%s", p.PromotedFrom, p.Environment, rt.ID(), p.Image, orLatest(p.Tag))
+		x.Progress("promotion %s → %s, %s : %s:%s", p.PromotedFrom, p.Environment, rt.ID(), p.Image, OrLatest(p.Tag))
 	} else {
-		x.Progress("%s : %s:%s", rt.ID(), p.Image, orLatest(p.Tag))
+		x.Progress("%s : %s:%s", rt.ID(), p.Image, OrLatest(p.Tag))
 	}
 	deployment, err := rt.Deploy(provider.DeployRequest{
 		Name:        provider.DeploymentName(p.ProjectName, p.Environment),
@@ -149,7 +142,7 @@ func (d TaskDeps) deploy(_ context.Context, x *tasks.Exec) error {
 // waitRunning attend que le service tourne : immédiat pour Docker (la
 // bascule a déjà vérifié le démarrage), le temps de la synchronisation et des
 // pods pour Argo CD. La version de l'historique passe à running, ou failed.
-func (d TaskDeps) waitRunning(ctx context.Context, x *tasks.Exec) (err error) {
+func (d flows) waitRunning(ctx context.Context, x *tasks.Exec, p DeployParams) (err error) {
 	var releaseID int
 	if x.Get("release_id", &releaseID) {
 		defer func() {
@@ -164,10 +157,6 @@ func (d TaskDeps) waitRunning(ctx context.Context, x *tasks.Exec) (err error) {
 				slog.Warn("historique des déploiements", "release", releaseID, "error", serr)
 			}
 		}()
-	}
-	var p deployParams
-	if err := x.Params(&p); err != nil {
-		return err
 	}
 	var dep provider.Deployment
 	if !x.Get("deployment", &dep) {
@@ -209,7 +198,7 @@ func (d TaskDeps) waitRunning(ctx context.Context, x *tasks.Exec) (err error) {
 
 // metricsPath : chemin des métriques que déclare la fiche du projet
 // (symphony.io/metrics-path), vide sans
-func (d TaskDeps) metricsPath(project string) string {
+func (d flows) metricsPath(project string) string {
 	svc, ok := d.Store.Get(project)
 	if !ok {
 		return ""
@@ -220,7 +209,7 @@ func (d TaskDeps) metricsPath(project string) string {
 	return ""
 }
 
-func orLatest(tag string) string {
+func OrLatest(tag string) string {
 	if tag == "" {
 		return "latest"
 	}
@@ -230,7 +219,7 @@ func orLatest(tag string) string {
 // appEnvVars : variables de l'application dans l'environnement env (fiche du
 // projet). Secrets : références si le runtime les transmet lui-même (byRef),
 // sinon résolus ici. Valeurs jamais enregistrées dans la tâche.
-func (d TaskDeps) appEnvVars(project, env string, byRef bool) (map[string]string, map[string]provider.SecretRef, error) {
+func (d flows) appEnvVars(project, env string, byRef bool) (map[string]string, map[string]provider.SecretRef, error) {
 	plain, secrets, err := appEnv(d.Store, project, env)
 	if err != nil {
 		return nil, nil, err
@@ -251,7 +240,7 @@ func (d TaskDeps) appEnvVars(project, env string, byRef bool) (map[string]string
 // stackManifests : le chart Helm ou la base Kustomize que la fiche du projet
 // déclare (spec.kubernetes, écrit par sa stack), lus sur main dans son repo.
 // Seul le runtime argocd s'en sert ; nil : il génère ses manifests.
-func (d TaskDeps) stackManifests(project string, rt provider.RuntimeProvider) (*provider.Manifests, error) {
+func (d flows) stackManifests(project string, rt provider.RuntimeProvider) (*provider.Manifests, error) {
 	if rt.Type() != "argocd" {
 		return nil, nil
 	}
@@ -279,7 +268,7 @@ func (d TaskDeps) stackManifests(project string, rt provider.RuntimeProvider) (*
 // stackInfra : l'infra que la fiche du projet déclare (spec.infra, écrite par
 // sa stack), lue sur main dans son repo. Le runtime l'applique, ou refuse
 // s'il ne sait pas (docker) : le service n'irait pas sans sa base.
-func (d TaskDeps) stackInfra(project string) (*provider.Infra, error) {
+func (d flows) stackInfra(project string) (*provider.Infra, error) {
 	svc, ok := d.Store.Get(project)
 	if !ok || svc.Spec.Infra == nil {
 		return nil, nil
@@ -301,7 +290,7 @@ func (d TaskDeps) stackInfra(project string) (*provider.Infra, error) {
 
 // repoDir : les fichiers du dossier dir du repo du projet, sur main, par
 // chemin relatif à dir
-func (d TaskDeps) repoDir(project, dir string) (map[string]string, error) {
+func (d flows) repoDir(project, dir string) (map[string]string, error) {
 	proj, err := d.DB.GetProjectByName(project)
 	if err != nil {
 		return nil, fmt.Errorf("projet %s : %w", project, err)
@@ -323,4 +312,67 @@ func (d TaskDeps) repoDir(project, dir string) (map[string]string, error) {
 		files[strings.TrimPrefix(f, dir+"/")] = content
 	}
 	return files, nil
+}
+
+// appEnv : variables de l'application dans l'environnement env, déclarées
+// dans la fiche du projet (spec.environments[].env). Les valeurs secret://
+// sont séparées des valeurs en clair et vérifiées : un projet ne lit que ses
+// propres secrets (apps/<projet>/…), jamais ceux de Symphony.
+func appEnv(store *catalogue.Store, project, env string) (plain map[string]string, secrets map[string]provider.SecretRef, err error) {
+	plain, secrets = map[string]string{}, map[string]provider.SecretRef{}
+	svc, ok := store.Get(project)
+	if !ok {
+		return plain, secrets, nil
+	}
+	for _, e := range svc.Spec.Environments {
+		if e.Name != env {
+			continue
+		}
+		for k, v := range e.Env {
+			if !provider.IsSecretRef(v) {
+				plain[k] = v
+				continue
+			}
+			ref, err := provider.ParseSecretRef(v)
+			if err != nil {
+				return nil, nil, fmt.Errorf("variable %s : %w", k, err)
+			}
+			if err := CheckAppSecret(project, ref); err != nil {
+				return nil, nil, fmt.Errorf("variable %s : %w", k, err)
+			}
+			secrets[k] = ref
+		}
+	}
+	return plain, secrets, nil
+}
+
+// registryAuth : identifiants du registry du projet (ou du registry par
+// défaut), transmis seulement si l'image est hébergée sur ce registry, pour
+// ne pas envoyer le token à un registry tiers
+func registryAuth(providers *provider.Registry, db *database.DB, projectName, image string) *provider.RegistryAuth {
+	regID := ""
+	if proj, err := db.GetProjectByName(projectName); err == nil {
+		regID = proj.RegProvider
+	}
+	reg, err := providers.GetRegistry(regID)
+	if err != nil {
+		return nil
+	}
+	auth := reg.Auth()
+	if auth == nil || !strings.HasPrefix(image, auth.ServerAddress+"/") {
+		return nil
+	}
+	return auth
+}
+
+// CheckAppSecret : une application ne lit que les secrets de son projet,
+// sous apps/<projet>/, et jamais l'environnement de Symphony (provider env)
+func CheckAppSecret(project string, ref provider.SecretRef) error {
+	if ref.Provider == "env" {
+		return fmt.Errorf("%s : les variables d'environnement de Symphony ne sont pas accessibles aux applications", ref)
+	}
+	if !strings.HasPrefix(ref.Path, AppSecretsPrefix(project)+"/") {
+		return fmt.Errorf("%s : un projet ne lit que ses secrets, sous apps/%s/", ref, project)
+	}
+	return nil
 }

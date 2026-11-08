@@ -2,13 +2,13 @@ package handlers
 
 import (
 	"errors"
-	"github.com/clemuscle/symphony/internal/app"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/environments"

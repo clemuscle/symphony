@@ -1,4 +1,4 @@
-package handlers
+package workflows
 
 import (
 	"context"
@@ -12,9 +12,9 @@ import (
 
 // ─── Supprimer un projet ─────────────────────────────────────────────────────
 
-// deleteParams : ce qu'il faut pour finir la suppression même si le projet
+// DeleteParams : ce qu'il faut pour finir la suppression même si le projet
 // a déjà disparu de la base
-type deleteParams struct {
+type DeleteParams struct {
 	Name        string `json:"name"`
 	RepoPath    string `json:"repo_path"`
 	SCMProvider string `json:"scm_provider"`
@@ -32,11 +32,7 @@ var removeTimeout = 3 * time.Minute
 // images Docker, Application Argo CD, ses ressources et ses manifests), attend
 // qu'il ait disparu, puis efface ses déploiements de la base. Tous les runtimes
 // sont parcourus : celui d'un ancien déploiement a pu changer depuis.
-func (d TaskDeps) deleteDeployments(ctx context.Context, x *tasks.Exec) error {
-	var p deleteParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) deleteDeployments(ctx context.Context, x *tasks.Exec, p DeleteParams) error {
 	var runtimes []provider.RuntimeProvider
 	for _, id := range d.Providers.List(provider.KindRuntime) {
 		rt, err := d.Providers.Runtime(id)
@@ -79,11 +75,7 @@ func (d TaskDeps) deleteDeployments(ctx context.Context, x *tasks.Exec) error {
 // deleteRepo supprime le repo et ses images. GitLab refuse tant que la purge
 // du registry n'est pas finie : 2 à 3 minutes. Le repo passe en premier : s'il
 // échoue, rien d'autre n'est touché et la suppression peut être relancée.
-func (d TaskDeps) deleteRepo(_ context.Context, x *tasks.Exec) error {
-	var p deleteParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) deleteRepo(_ context.Context, x *tasks.Exec, p DeleteParams) error {
 	if p.RepoPath == "" {
 		return nil
 	}
@@ -112,23 +104,43 @@ func (d TaskDeps) deleteRepo(_ context.Context, x *tasks.Exec) error {
 	return nil
 }
 
-func (d TaskDeps) deleteCatalogue(_ context.Context, x *tasks.Exec) error {
-	var p deleteParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) deleteCatalogue(_ context.Context, x *tasks.Exec, p DeleteParams) error {
 	// La fiche est partie avec le repo (ou n'est plus lue : projet découvert)
 	d.Syncer.Forget(p.Name)
 	return nil
 }
 
-func (d TaskDeps) deleteRecord(_ context.Context, x *tasks.Exec) error {
-	var p deleteParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) deleteRecord(_ context.Context, x *tasks.Exec, p DeleteParams) error {
 	if err := d.DB.DeleteProject(p.Name, p.RepoPath); err != nil {
 		return fmt.Errorf("db: %w", err)
 	}
 	return nil
 }
+
+// deleteSecrets : étape de la suppression d'un projet, ses secrets du coffre
+// des applis (rien ne reste). Un projet découvert garde les siens, comme son
+// repo : ses services peuvent tourner ailleurs.
+func (d flows) deleteSecrets(_ context.Context, x *tasks.Exec, p DeleteParams) error {
+	id := d.Live.Get().AppSecrets
+	if p.KeepRepo || id == "" {
+		return nil
+	}
+	sp, err := d.Providers.Secrets(id)
+	if err != nil {
+		return err
+	}
+	list, err := sp.ListSecrets(AppSecretsPrefix(p.Name))
+	if err != nil {
+		return fmt.Errorf("secrets du projet : %w", err)
+	}
+	for _, s := range list {
+		x.Progress("secret %s", s.Name)
+		if err := sp.DeleteSecret(AppSecretsPrefix(p.Name)+"/"+s.Name, ""); err != nil && !errors.Is(err, provider.ErrNotFound) {
+			return fmt.Errorf("secret %s : %w", s.Name, err)
+		}
+	}
+	return nil
+}
+
+// AppSecretsPrefix : le dossier des secrets d'un projet
+func AppSecretsPrefix(project string) string { return "apps/" + project }

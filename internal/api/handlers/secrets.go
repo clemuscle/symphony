@@ -1,18 +1,17 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 	"regexp"
 	"unicode/utf8"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -32,9 +31,6 @@ var (
 
 // maxSecretValue : taille maximale d'une valeur (64 Kio)
 const maxSecretValue = 64 << 10
-
-// appSecretsPrefix : le dossier des secrets d'un projet
-func appSecretsPrefix(project string) string { return "apps/" + project }
 
 // ProjectSecrets : les secrets d'un projet et ce qu'il faut pour les citer
 // dans sa fiche
@@ -91,12 +87,12 @@ func ListProjectSecrets(d *app.Deps) http.HandlerFunc {
 			respond(w, http.StatusOK, ProjectSecrets{Secrets: []provider.SecretInfo{}})
 			return
 		}
-		list, err := sp.ListSecrets(appSecretsPrefix(proj.Name))
+		list, err := sp.ListSecrets(workflows.AppSecretsPrefix(proj.Name))
 		if err != nil {
 			providerError(w, r, "liste des secrets", err)
 			return
 		}
-		respond(w, http.StatusOK, ProjectSecrets{Provider: sp.ID(), Prefix: appSecretsPrefix(proj.Name), Secrets: list})
+		respond(w, http.StatusOK, ProjectSecrets{Provider: sp.ID(), Prefix: workflows.AppSecretsPrefix(proj.Name), Secrets: list})
 	}
 }
 
@@ -133,7 +129,7 @@ func PutProjectSecret(d *app.Deps) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		path := appSecretsPrefix(proj.Name) + "/" + secret
+		path := workflows.AppSecretsPrefix(proj.Name) + "/" + secret
 		if err := sp.PutSecret(path, req.Key, req.Value); err != nil {
 			providerError(w, r, "écriture du secret", err)
 			return
@@ -159,7 +155,7 @@ func DeleteProjectSecret(d *app.Deps) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		err := sp.DeleteSecret(appSecretsPrefix(proj.Name)+"/"+secret, key)
+		err := sp.DeleteSecret(workflows.AppSecretsPrefix(proj.Name)+"/"+secret, key)
 		if errors.Is(err, provider.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "secret introuvable : "+secret)
 			return
@@ -171,33 +167,4 @@ func DeleteProjectSecret(d *app.Deps) http.HandlerFunc {
 		audit(db, r, "secret_delete", proj.Name, map[string]any{"secret": secret, "key": key})
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// deleteSecrets : étape de la suppression d'un projet, ses secrets du coffre
-// des applis (rien ne reste). Un projet découvert garde les siens, comme son
-// repo : ses services peuvent tourner ailleurs.
-func (d TaskDeps) deleteSecrets(_ context.Context, x *tasks.Exec) error {
-	var p deleteParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
-	id := d.Live.Get().AppSecrets
-	if p.KeepRepo || id == "" {
-		return nil
-	}
-	sp, err := d.Providers.Secrets(id)
-	if err != nil {
-		return err
-	}
-	list, err := sp.ListSecrets(appSecretsPrefix(p.Name))
-	if err != nil {
-		return fmt.Errorf("secrets du projet : %w", err)
-	}
-	for _, s := range list {
-		x.Progress("secret %s", s.Name)
-		if err := sp.DeleteSecret(appSecretsPrefix(p.Name)+"/"+s.Name, ""); err != nil && !errors.Is(err, provider.ErrNotFound) {
-			return fmt.Errorf("secret %s : %w", s.Name, err)
-		}
-	}
-	return nil
 }

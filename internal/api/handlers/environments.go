@@ -4,16 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 	"strconv"
-	"strings"
 
-	"github.com/clemuscle/symphony/internal/catalogue"
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/environments"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -50,50 +49,6 @@ func environmentRuntime(envs environments.List, stacks *gitops.StackLoader, p *d
 		}
 	}
 	return "", false
-}
-
-// appEnv : variables de l'application dans l'environnement env, déclarées
-// dans la fiche du projet (spec.environments[].env). Les valeurs secret://
-// sont séparées des valeurs en clair et vérifiées : un projet ne lit que ses
-// propres secrets (apps/<projet>/…), jamais ceux de Symphony.
-func appEnv(store *catalogue.Store, project, env string) (plain map[string]string, secrets map[string]provider.SecretRef, err error) {
-	plain, secrets = map[string]string{}, map[string]provider.SecretRef{}
-	svc, ok := store.Get(project)
-	if !ok {
-		return plain, secrets, nil
-	}
-	for _, e := range svc.Spec.Environments {
-		if e.Name != env {
-			continue
-		}
-		for k, v := range e.Env {
-			if !provider.IsSecretRef(v) {
-				plain[k] = v
-				continue
-			}
-			ref, err := provider.ParseSecretRef(v)
-			if err != nil {
-				return nil, nil, fmt.Errorf("variable %s : %w", k, err)
-			}
-			if err := checkAppSecret(project, ref); err != nil {
-				return nil, nil, fmt.Errorf("variable %s : %w", k, err)
-			}
-			secrets[k] = ref
-		}
-	}
-	return plain, secrets, nil
-}
-
-// checkAppSecret : une application ne lit que les secrets de son projet,
-// sous apps/<projet>/, et jamais l'environnement de Symphony (provider env)
-func checkAppSecret(project string, ref provider.SecretRef) error {
-	if ref.Provider == "env" {
-		return fmt.Errorf("%s : les variables d'environnement de Symphony ne sont pas accessibles aux applications", ref)
-	}
-	if !strings.HasPrefix(ref.Path, "apps/"+project+"/") {
-		return fmt.Errorf("%s : un projet ne lit que ses secrets, sous apps/%s/", ref, project)
-	}
-	return nil
 }
 
 // Promote déploie dans l'environnement to l'image qui tourne, saine, dans
@@ -159,7 +114,7 @@ func Promote(d *app.Deps) http.HandlerFunc {
 		}
 		toRT, _ := environmentRuntime(envs, stacks, proj, to.Name)
 		approval := needsApproval(r, to, proj)
-		submit(w, r, runner, db, KindDeploy, proj.Name, deployParams{
+		submit(w, r, runner, db, workflows.KindDeploy, proj.Name, workflows.DeployParams{
 			ProjectName:  proj.Name,
 			Environment:  to.Name,
 			Image:        image,
@@ -267,7 +222,7 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 			return
 		}
 		if current == "" && len(history) > 0 {
-			current = history[0].Image + ":" + orLatest(history[0].Tag)
+			current = history[0].Image + ":" + workflows.OrLatest(history[0].Tag)
 		}
 
 		var target *database.Deployment
@@ -296,11 +251,11 @@ func Rollback(d *app.Deps) http.HandlerFunc {
 			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d n'a jamais démarré (%s) : retour refusé", target.ID, target.Status))
 			return
 		case target.Tag == "" || target.Tag == "latest":
-			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d est un tag mobile (%s) : elle ne désigne pas une version", target.ID, orLatest(target.Tag)))
+			respondError(w, http.StatusConflict, fmt.Sprintf("la version #%d est un tag mobile (%s) : elle ne désigne pas une version", target.ID, workflows.OrLatest(target.Tag)))
 			return
 		}
 		approval := needsApproval(r, env, proj)
-		submit(w, r, runner, db, KindDeploy, proj.Name, deployParams{
+		submit(w, r, runner, db, workflows.KindDeploy, proj.Name, workflows.DeployParams{
 			ProjectName: proj.Name,
 			Environment: env.Name,
 			Image:       target.Image,

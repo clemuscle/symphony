@@ -19,6 +19,7 @@ import (
 	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/clemuscle/symphony/internal/webhook"
+	"github.com/clemuscle/symphony/internal/workflows"
 	officialstacks "github.com/clemuscle/symphony/stacks"
 	"github.com/joho/godotenv"
 )
@@ -142,7 +143,7 @@ func main() {
 	}
 
 	// Tâches asynchrones : reprises au démarrage là où elles s'étaient arrêtées
-	handlers.RegisterTasks(deps)
+	workflows.Register(deps)
 	deps.Runner.Start(context.Background(), 4)
 
 	go syncer.Start()

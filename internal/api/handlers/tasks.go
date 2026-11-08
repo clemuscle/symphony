@@ -4,83 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
-	"github.com/clemuscle/symphony/internal/metrics"
 	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/go-chi/chi/v5"
 )
-
-// Types de tâches
-const (
-	KindCreateProject  = "create_project"
-	KindDeleteProject  = "delete_project"
-	KindDeploy         = "deploy"
-	KindActionWebhook  = "action_webhook"
-	KindActionPipeline = "action_pipeline"
-)
-
-// TaskDeps : ce dont les étapes des tâches ont besoin. Les providers et les
-// réglages sont relus à chaque étape : la configuration peut changer pendant
-// une tâche.
-type TaskDeps struct{ *app.Deps }
-
-// startupTimeout : délai pour qu'un service déployé soit prêt (pull de
-// l'image, synchronisation Argo CD, démarrage des pods)
-var startupTimeout = 5 * time.Minute
-
-// RegisterTasks déclare les types de tâches de Symphony
-func RegisterTasks(deps *app.Deps) {
-	r, d := deps.Runner, TaskDeps{deps}
-	r.Register(tasks.Definition{Kind: KindCreateProject, Steps: []tasks.Step{
-		{Label: "Repo et squelette", Run: d.createRepo},
-		{Label: "Projet et webhook", Run: d.registerProject},
-		{Label: "Première pipeline (image)", Run: d.waitFirstPipeline},
-	}})
-	r.Register(tasks.Definition{Kind: KindDeploy, Steps: []tasks.Step{
-		{Label: "Approbation", Run: d.awaitApproval},
-		{Label: "Déploiement", Run: d.deploy},
-		{Label: "Démarrage du service", Run: d.waitRunning},
-	}})
-	r.Register(tasks.Definition{Kind: KindDeleteProject, Steps: []tasks.Step{
-		{Label: "Déploiements", Run: d.deleteDeployments},
-		{Label: "Secrets", Run: d.deleteSecrets},
-		{Label: "Repo et images", Run: d.deleteRepo},
-		{Label: "Fiche catalogue", Run: d.deleteCatalogue},
-		{Label: "Projet", Run: d.deleteRecord},
-	}})
-	r.Register(tasks.Definition{Kind: KindActionWebhook, Steps: []tasks.Step{
-		{Label: "Appel du webhook", Run: d.callActionWebhook},
-	}})
-	r.Register(tasks.Definition{Kind: KindActionPipeline, Steps: []tasks.Step{
-		{Label: "Pipeline", Run: d.runActionPipeline},
-	}})
-
-	// Fin de tâche : métriques, et audit des échecs (la demande elle-même est
-	// journalisée à la soumission, avec l'adresse de l'appelant)
-	r.OnFinish = func(t database.Task) {
-		end := time.Now()
-		if t.FinishedAt != nil {
-			end = *t.FinishedAt
-		}
-		metrics.TaskFinished(t.Kind, t.Status, end.Sub(t.CreatedAt))
-		if t.Status == database.TaskFailed {
-			if err := d.DB.LogAudit(t.Kind+"_failed", t.Resource, map[string]any{
-				"task_id": t.ID,
-				"error":   t.Error,
-			}, t.CreatedBy, ""); err != nil {
-				slog.Warn("audit", "task", t.ID, "error", err)
-			}
-		}
-		d.notifyFinished(t)
-	}
-	r.OnApprovalWait = d.notifyApprovalWait
-}
 
 // submit soumet une tâche, journalise la demande et répond 202 avec la tâche
 func submit(w http.ResponseWriter, r *http.Request, runner *tasks.Runner, db *database.DB,

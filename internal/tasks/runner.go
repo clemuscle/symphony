@@ -42,6 +42,17 @@ type Step struct {
 	Run   func(ctx context.Context, x *Exec) error
 }
 
+// WithParams : une étape qui reçoit les paramètres de sa tâche, décodés en P
+func WithParams[P any](run func(ctx context.Context, x *Exec, p P) error) func(context.Context, *Exec) error {
+	return func(ctx context.Context, x *Exec) error {
+		var p P
+		if err := x.Params(&p); err != nil {
+			return err
+		}
+		return run(ctx, x, p)
+	}
+}
+
 // Definition : un type de tâche et ses étapes
 type Definition struct {
 	Kind  string

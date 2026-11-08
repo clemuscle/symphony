@@ -1,12 +1,15 @@
-package handlers
+package workflows
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/clemuscle/symphony/internal/catalogue"
@@ -16,10 +19,32 @@ import (
 	"github.com/clemuscle/symphony/internal/tasks"
 )
 
+type CreateProjectRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Namespace   string `json:"namespace"`
+	Stack       string `json:"stack"`
+	// Parameters : valeurs des paramètres de la stack (spec.parameters)
+	Parameters      map[string]any    `json:"parameters"`
+	Port            int               `json:"port"`
+	SCMProvider     string            `json:"scm_provider"`
+	RuntimeProvider string            `json:"runtime_provider"`
+	EnvVars         map[string]string `json:"env_vars"`
+
+	// Équipe propriétaire : ses membres (et les admins) déploient le projet et
+	// lancent ses actions. Défaut : la seule équipe du créateur. Reprise dans
+	// la fiche catalogue (catalog-info.yaml), modifiable ensuite dans Git.
+	Owner string `json:"owner"`
+
+	// Fiche catalogue
+	Tier      string `json:"tier"`      // critical, standard, internal
+	Lifecycle string `json:"lifecycle"` // production, staging, experimental
+}
+
 // ─── Créer un projet ─────────────────────────────────────────────────────────
 
-// createParams : demande validée par CreateProject
-type createParams struct {
+// CreateParams : demande validée par CreateProject
+type CreateParams struct {
 	CreateProjectRequest
 	SCMProvider string `json:"scm_id"`
 	CIProvider  string `json:"ci_id"`
@@ -28,11 +53,7 @@ type createParams struct {
 // createRepo récupère le skeleton et le template CI, crée le repo et y
 // pousse le tout en un commit (qui lance la première pipeline). Rejouée après
 // un redémarrage, elle ne recrée pas un repo déjà créé.
-func (d TaskDeps) createRepo(_ context.Context, x *tasks.Exec) error {
-	var p createParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) createRepo(_ context.Context, x *tasks.Exec, p CreateParams) error {
 	var repo provider.Repo
 	var pushedAt time.Time
 	created := x.Get("repo", &repo)
@@ -134,11 +155,7 @@ func stackKubernetes(stack *gitops.Stack, files map[string]string) *catalogue.Ku
 // registerProject enregistre le projet et abonne Symphony aux pipelines du
 // repo. Le webhook n'est pas bloquant : le projet existe, un échec est
 // signalé dans les résultats.
-func (d TaskDeps) registerProject(_ context.Context, x *tasks.Exec) error {
-	var p createParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) registerProject(_ context.Context, x *tasks.Exec, p CreateParams) error {
 	var repo provider.Repo
 	if !x.Get("repo", &repo) {
 		return errors.New("repo absent des résultats de l'étape précédente")
@@ -216,11 +233,7 @@ func (d TaskDeps) registerProject(_ context.Context, x *tasks.Exec) error {
 
 // waitFirstPipeline attend la pipeline lancée par le push du squelette : à sa
 // fin, l'image du service est dans le registry
-func (d TaskDeps) waitFirstPipeline(_ context.Context, x *tasks.Exec) error {
-	var p createParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) waitFirstPipeline(_ context.Context, x *tasks.Exec, p CreateParams) error {
 	var repo provider.Repo
 	var pushedAt time.Time
 	if !x.Get("repo", &repo) || !x.Get("pushed_at", &pushedAt) {
@@ -230,4 +243,88 @@ func (d TaskDeps) waitFirstPipeline(_ context.Context, x *tasks.Exec) error {
 	x.Get("pipelines_url", &pipelinesURL)
 	x.WaitPipeline(p.CIProvider, repo.Path, "", pipelinesURL, pushedAt)
 	return nil
+}
+
+// catalogueFile construit la fiche catalogue d'un nouveau projet, poussée dans
+// son repo avec le squelette. Une fiche fournie par la stack (même nom dans
+// le skeleton) sert de base : elle peut y déclarer liens, SLO et actions.
+// kube : les manifests Kubernetes de la stack créés dans le repo (nil sinon) ;
+// infra : son infra, si elle y est.
+func catalogueFile(base string, p CreateParams, stack *gitops.Stack, repo *provider.Repo,
+	ci provider.CIProvider, createdBy string, kube *catalogue.Kubernetes, infra *catalogue.Infra) (string, error) {
+	svc := catalogue.Service{}
+	if base != "" {
+		var err error
+		if svc, err = gitops.ParseService(p.Name, base); err != nil {
+			return "", fmt.Errorf("fiche catalogue de la stack: %w", err)
+		}
+	}
+	svc.Metadata.Name = p.Name
+	m := &svc.Metadata
+	m.Description = cmp.Or(p.Description, m.Description)
+	m.Owner = cmp.Or(p.Owner, m.Owner, createdBy)
+	m.Tier = cmp.Or(p.Tier, m.Tier)
+	m.Lifecycle = cmp.Or(p.Lifecycle, m.Lifecycle)
+	if !slices.Contains(m.Tags, stack.Language) {
+		m.Tags = append(m.Tags, stack.Language)
+	}
+	if m.Labels == nil {
+		m.Labels = map[string]string{}
+	}
+	m.Labels["stack"] = stack.ID
+	if mp := stack.MetricsPath(p.Parameters); mp != "" {
+		if m.Annotations == nil {
+			m.Annotations = map[string]string{}
+		}
+		m.Annotations[gitops.AnnotationMetricsPath] = mp
+	}
+
+	sp := &svc.Spec
+	sp.Type = cmp.Or(sp.Type, stack.Type)
+	sp.Language = cmp.Or(sp.Language, stack.Language)
+	sp.Repo = repo.WebURL
+	if sp.Kubernetes == nil {
+		sp.Kubernetes = kube
+	}
+	if sp.Infra == nil {
+		sp.Infra = infra
+	}
+	sp.Links = append([]catalogue.Link{
+		{Title: "Repository", URL: repo.WebURL, Icon: "code"},
+		{Title: "Pipelines", URL: ci.PipelinesURL(repo.WebURL), Icon: "ci"},
+	}, sp.Links...)
+	if len(sp.Actions) == 0 {
+		sp.Actions = []catalogue.Action{{
+			Name:        "Relancer la pipeline",
+			Description: "Relance la pipeline CI sur main",
+		}}
+	}
+	// Les actions pipeline de la stack visent le CI du projet
+	for i := range sp.Actions {
+		if sp.Actions[i].WebhookURL == "" && sp.Actions[i].CIProvider == "" {
+			sp.Actions[i].CIProvider = ci.ID()
+		}
+	}
+
+	fiche, err := gitops.RenderFiche(svc,
+		"# Fiche catalogue du service (Component Backstage), lue par Symphony toutes les 15 s.\n"+
+			"# À tenir à jour par l'équipe : owner, tier, SLO, liens, dépendances, actions.\n")
+	if err != nil {
+		return "", fmt.Errorf("fiche catalogue: %w", err)
+	}
+	return fiche, nil
+}
+
+// replacePlaceholders : variables du squelette et de la CI, et
+// {{params.<nom>}} pour chaque paramètre de la stack
+func replacePlaceholders(content, name, description string, stack *gitops.Stack, port int, params map[string]any) string {
+	pairs := []string{
+		"{{SERVICE_NAME}}", name,
+		"{{SERVICE_DESCRIPTION}}", description,
+		"{{LANGUAGE}}", stack.Language,
+		"{{TYPE}}", stack.Type,
+		"{{PORT}}", fmt.Sprintf("%d", port),
+		"{{YEAR}}", fmt.Sprintf("%d", time.Now().Year()),
+	}
+	return strings.NewReplacer(append(pairs, stack.ParamPlaceholders(params)...)...).Replace(content)
 }

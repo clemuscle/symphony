@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/database/dbtest"
@@ -18,6 +18,7 @@ import (
 	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/provider/fake"
 	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -47,7 +48,7 @@ func TestTeamRights(t *testing.T) {
 	stacks := gitops.NewStackLoader(providers, nil, gitops.StackSource{}) // pas de stack : runtimes de la configuration
 	runner := tasks.NewRunner(db, providers)                              // pas démarré : les tâches restent en file
 	d := &app.Deps{Providers: providers, DB: db, Stacks: stacks, Runner: runner, Live: app.NewLive(&app.Settings{Environments: envs})}
-	RegisterTasks(d)
+	workflows.Register(d)
 
 	name := fmt.Sprintf("authz-%d", time.Now().UnixNano()%1e9)
 	if err := db.CreateProject(&database.Project{Name: name, RepoPath: "apps/" + name, CIProvider: "gitlab-ci", Team: "team-payments"}); err != nil {

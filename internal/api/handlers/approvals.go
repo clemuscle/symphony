@@ -1,24 +1,20 @@
 package handlers
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 	"unicode/utf8"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/database"
-	"github.com/clemuscle/symphony/internal/notify"
-	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -51,7 +47,7 @@ func ListApprovals(d *app.Deps) http.HandlerFunc {
 			if t.Wait == nil || !t.Wait.Approval {
 				continue
 			}
-			team := teamOf(db, t.Resource)
+			team := db.ProjectTeam(t.Resource)
 			can := auth.CanApprove(u, team)
 			list = append(list, Approval{
 				Task:       t,
@@ -62,18 +58,6 @@ func ListApprovals(d *app.Deps) http.HandlerFunc {
 		}
 		respond(w, http.StatusOK, list)
 	}
-}
-
-// teamOf : l'équipe du projet name, vide s'il n'existe pas
-func teamOf(db *database.DB, name string) string {
-	p, err := db.GetProjectByName(name)
-	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			slog.Warn("équipe du projet", "project", name, "error", err)
-		}
-		return ""
-	}
-	return p.Team
 }
 
 // maxComment : longueur maximale du commentaire d'une décision
@@ -116,7 +100,7 @@ func DecideTask(d *app.Deps, approve bool) http.HandlerFunc {
 			return
 		}
 		u := auth.UserFrom(r.Context())
-		team := teamOf(db, t.Resource)
+		team := db.ProjectTeam(t.Resource)
 		allowed := auth.CanApprove(u, team) || (!approve && u != nil && u.ID() == t.CreatedBy)
 		if !allowed {
 			msg := "approbation réservée aux leads de l'équipe " + team + " et aux admins"
@@ -140,140 +124,7 @@ func DecideTask(d *app.Deps, approve bool) http.HandlerFunc {
 			action = "deploy_approved"
 		}
 		audit(db, r, action, t.Resource, map[string]any{"task_id": id, "comment": req.Comment})
-		notifyDecision(notifier, team, *decided, approve, userID(r), req.Comment)
+		workflows.NotifyDecision(notifier, team, *decided, approve, userID(r), req.Comment)
 		respond(w, http.StatusOK, decided)
 	}
-}
-
-// ─── Notifications des équipes ───────────────────────────────────────────────
-
-// describeDeploy : « <projet> en <env> » et l'image, lus dans le résultat
-// « target » de la tâche
-func describeDeploy(t database.Task) (where string, target deployTarget) {
-	var result struct {
-		Target deployTarget `json:"target"`
-	}
-	_ = json.Unmarshal(t.Result, &result)
-	target = result.Target
-	where = t.Resource
-	if target.Environment != "" {
-		where += " en " + target.Environment
-	}
-	return where, target
-}
-
-// verb : ce que fait la tâche de déploiement, selon son origine
-func (t deployTarget) verb() string {
-	switch t.Origin {
-	case database.OriginPromotion:
-		return "promotion depuis " + t.PromotedFrom
-	case database.OriginRollback:
-		return "retour arrière"
-	}
-	return "déploiement"
-}
-
-// projectLink : la page du projet dans Symphony
-func projectLink(n *notify.Dispatcher, project string) string {
-	return n.Link("/?project=" + url.QueryEscape(project))
-}
-
-// notifyApprovalWait : un déploiement attend un lead de l'équipe
-func (d TaskDeps) notifyApprovalWait(t database.Task) {
-	if d.Notify == nil {
-		return
-	}
-	where, target := describeDeploy(t)
-	d.Notify.Send(teamOf(d.DB, t.Resource), provider.Notification{
-		Title: "Approbation demandée : " + where,
-		Text:  fmt.Sprintf("%s demande %s %s (%s). Un lead de l'équipe l'approuve ou la refuse dans Symphony.", t.CreatedBy, articleFor(target), target.Image, target.verb()),
-		URL:   d.Notify.Link("/tasks"),
-		Level: provider.NotifyApproval,
-	})
-}
-
-func articleFor(target deployTarget) string {
-	if target.Origin == database.OriginRollback {
-		return "le retour à"
-	}
-	return "le déploiement de"
-}
-
-// notifyDecision : un lead a approuvé ou refusé un déploiement
-func notifyDecision(n *notify.Dispatcher, team string, t database.Task, approved bool, by, comment string) {
-	if n == nil {
-		return
-	}
-	where, target := describeDeploy(t)
-	n.Send(team, func() provider.Notification {
-		if approved {
-			return provider.Notification{
-				Title: "Approuvé : " + where,
-				Text:  fmt.Sprintf("%s approuve %s (%s) demandé par %s.", by, target.Image, target.verb(), t.CreatedBy),
-				URL:   projectLink(n, t.Resource),
-				Level: provider.NotifyInfo,
-			}
-		}
-		text := fmt.Sprintf("%s refuse %s (%s) demandé par %s.", by, target.Image, target.verb(), t.CreatedBy)
-		if by == t.CreatedBy {
-			text = fmt.Sprintf("%s retire sa demande : %s (%s).", by, target.Image, target.verb())
-		}
-		if comment != "" {
-			text += " « " + comment + " »"
-		}
-		return provider.Notification{Title: "Refusé : " + where, Text: text, URL: projectLink(n, t.Resource), Level: provider.NotifyFailure}
-	}())
-}
-
-// notifyFinished : fin d'un déploiement (réussi ou non), ou échec d'une autre
-// tâche d'un projet. Un refus a déjà été notifié par notifyDecision.
-func (d TaskDeps) notifyFinished(t database.Task) {
-	if d.Notify == nil {
-		return
-	}
-	if d := tasks.DecisionOf(t); d != nil && !d.Approved {
-		return
-	}
-	team := teamOf(d.DB, t.Resource)
-	link := projectLink(d.Notify, t.Resource)
-	if t.Kind == KindDeploy {
-		where, target := describeDeploy(t)
-		if t.Status == database.TaskSuccess {
-			d.Notify.Send(team, provider.Notification{
-				Title: "Déployé : " + where,
-				Text:  fmt.Sprintf("%s (%s) par %s.", target.Image, target.verb(), t.CreatedBy),
-				URL:   link,
-				Level: provider.NotifySuccess,
-			})
-			return
-		}
-		d.Notify.Send(team, provider.Notification{
-			Title: "Échec du déploiement : " + where,
-			Text:  fmt.Sprintf("%s (%s) par %s : %s", target.Image, target.verb(), t.CreatedBy, t.Error),
-			URL:   link,
-			Level: provider.NotifyFailure,
-		})
-		return
-	}
-	if t.Status == database.TaskFailed && team != "" {
-		d.Notify.Send(team, provider.Notification{
-			Title: fmt.Sprintf("Échec : %s de %s", taskLabel(t.Kind), t.Resource),
-			Text:  fmt.Sprintf("Demandé par %s : %s", t.CreatedBy, t.Error),
-			URL:   d.Notify.Link("/tasks"),
-			Level: provider.NotifyFailure,
-		})
-	}
-}
-
-// taskLabel : le type de tâche, lisible
-func taskLabel(kind string) string {
-	switch kind {
-	case KindCreateProject:
-		return "création"
-	case KindDeleteProject:
-		return "suppression"
-	case KindActionWebhook, KindActionPipeline:
-		return "action"
-	}
-	return kind
 }

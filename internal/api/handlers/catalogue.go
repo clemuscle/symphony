@@ -1,20 +1,19 @@
 package handlers
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"io"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -46,8 +45,6 @@ func GetService(d *app.Deps) http.HandlerFunc {
 		respond(w, http.StatusOK, svc)
 	}
 }
-
-var webhookClient = &http.Client{Timeout: 10 * time.Second}
 
 func TriggerAction(d *app.Deps) http.HandlerFunc {
 	store, providers, db, runner := d.Store, d.Providers, d.DB, d.Runner
@@ -94,7 +91,7 @@ func TriggerAction(d *app.Deps) http.HandlerFunc {
 		resource := svcName
 		switch {
 		case action.WebhookURL != "":
-			submit(w, r, runner, db, KindActionWebhook, resource, actionParams{
+			submit(w, r, runner, db, workflows.KindActionWebhook, resource, workflows.ActionParams{
 				Service:    svcName,
 				Action:     actionName,
 				Inputs:     inputs,
@@ -133,7 +130,7 @@ func TriggerAction(d *app.Deps) http.HandlerFunc {
 			if action.Pipeline != "" {
 				vars["SYMPHONY_PIPELINE"] = action.Pipeline
 			}
-			submit(w, r, runner, db, KindActionPipeline, resource, actionParams{
+			submit(w, r, runner, db, workflows.KindActionPipeline, resource, workflows.ActionParams{
 				Service:    svcName,
 				Action:     actionName,
 				Inputs:     inputs,
@@ -198,22 +195,4 @@ func resolveInputs(declared []catalogue.Input, raw map[string]any) (map[string]s
 		out[in.ID] = val
 	}
 	return out, nil
-}
-
-// callWebhook envoie le payload en POST et renvoie le code HTTP ; erreur si >= 400
-func callWebhook(url string, payload map[string]any) (int, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return 0, err
-	}
-	resp, err := webhookClient.Post(url, "application/json", bytes.NewReader(body))
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return resp.StatusCode, fmt.Errorf("status %d — %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	return resp.StatusCode, nil
 }

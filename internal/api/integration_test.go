@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/clemuscle/symphony/internal/api/handlers"
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/config"
@@ -25,6 +25,7 @@ import (
 	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/provider/fake"
 	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 )
 
 // stack minimale avec des paramètres, poussée dans le repo de stacks de la forge
@@ -131,7 +132,7 @@ func TestIntegration(t *testing.T) {
 		Stacks: stacks, Runner: runner, Security: auth.NewHolder(func() *auth.Policy { return live.Get().Policy }),
 		ConfigStatus: func() config.Status { return config.Status{} },
 	}
-	handlers.RegisterTasks(deps)
+	workflows.Register(deps)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runner.Start(ctx, 2)

@@ -2,10 +2,10 @@ package api
 
 import (
 	_ "embed"
-	"github.com/clemuscle/symphony/internal/app"
 	"net/http"
 
 	"github.com/clemuscle/symphony/internal/api/handlers"
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/metrics"
 	"github.com/clemuscle/symphony/internal/web"

@@ -2,8 +2,11 @@ package database
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -145,4 +148,17 @@ func (db *DB) DeleteProject(name, repoPath string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ProjectTeam : l'équipe du projet name, vide s'il n'existe pas ou si la base
+// ne répond pas (journalisé)
+func (db *DB) ProjectTeam(name string) string {
+	p, err := db.GetProjectByName(name)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("équipe du projet", "project", name, "error", err)
+		}
+		return ""
+	}
+	return p.Team
 }

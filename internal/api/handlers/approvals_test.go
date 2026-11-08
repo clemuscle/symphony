@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/database"
@@ -24,6 +24,7 @@ import (
 	"github.com/clemuscle/symphony/internal/provider/fake"
 	"github.com/clemuscle/symphony/internal/provider/notifications/slack"
 	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -80,7 +81,7 @@ func TestApprovals(t *testing.T) {
 
 	runner := tasks.NewRunner(db, providers)
 	d := &app.Deps{Providers: providers, DB: db, Stacks: stacks, Runner: runner, Live: live, Store: catalogue.NewStore(), Notify: notifier}
-	RegisterTasks(d)
+	workflows.Register(d)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runner.StartWorkers(ctx, 1) // sans reprendre les tâches des autres tests

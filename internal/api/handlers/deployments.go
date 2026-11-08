@@ -4,15 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/clemuscle/symphony/internal/app"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/environments"
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -113,7 +114,7 @@ func Deploy(d *app.Deps) http.HandlerFunc {
 			return
 		}
 
-		submit(w, r, runner, db, KindDeploy, req.ProjectName, deployParams{
+		submit(w, r, runner, db, workflows.KindDeploy, req.ProjectName, workflows.DeployParams{
 			ProjectName: req.ProjectName,
 			Environment: req.Environment,
 			Image:       req.Image,
@@ -259,23 +260,4 @@ func deploymentRuntime(w http.ResponseWriter, r *http.Request, providers *provid
 		return nil, false
 	}
 	return found[0], true
-}
-
-// registryAuth : identifiants du registry du projet (ou du registry par
-// défaut), transmis seulement si l'image est hébergée sur ce registry, pour
-// ne pas envoyer le token à un registry tiers
-func registryAuth(providers *provider.Registry, db *database.DB, projectName, image string) *provider.RegistryAuth {
-	regID := ""
-	if proj, err := db.GetProjectByName(projectName); err == nil {
-		regID = proj.RegProvider
-	}
-	reg, err := providers.GetRegistry(regID)
-	if err != nil {
-		return nil
-	}
-	auth := reg.Auth()
-	if auth == nil || !strings.HasPrefix(image, auth.ServerAddress+"/") {
-		return nil
-	}
-	return auth
 }

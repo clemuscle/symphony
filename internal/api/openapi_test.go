@@ -1,13 +1,13 @@
 package api
 
 import (
-	"github.com/clemuscle/symphony/internal/app"
-	"github.com/clemuscle/symphony/internal/auth"
 	"net/http"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/clemuscle/symphony/internal/app"
+	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/go-chi/chi/v5"
 	"gopkg.in/yaml.v3"

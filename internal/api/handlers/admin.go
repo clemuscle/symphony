@@ -2,12 +2,12 @@ package handlers
 
 import (
 	"errors"
-	"github.com/clemuscle/symphony/internal/app"
-	"github.com/clemuscle/symphony/internal/config"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
+	"github.com/clemuscle/symphony/internal/config"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"

@@ -1,9 +1,14 @@
-package handlers
+package workflows
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/clemuscle/symphony/internal/database"
@@ -13,7 +18,7 @@ import (
 
 // ─── Actions Day-2 ──────────────────────────────────────────────────────────
 
-type actionParams struct {
+type ActionParams struct {
 	Service    string            `json:"service"`
 	Action     string            `json:"action"`
 	Inputs     map[string]string `json:"inputs"`
@@ -24,11 +29,7 @@ type actionParams struct {
 	Vars       map[string]string `json:"vars,omitempty"`
 }
 
-func (d TaskDeps) callActionWebhook(_ context.Context, x *tasks.Exec) error {
-	var p actionParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) callActionWebhook(_ context.Context, x *tasks.Exec, p ActionParams) error {
 	status, err := callWebhook(p.WebhookURL, map[string]any{
 		"service":      p.Service,
 		"action":       p.Action,
@@ -44,11 +45,7 @@ func (d TaskDeps) callActionWebhook(_ context.Context, x *tasks.Exec) error {
 }
 
 // runActionPipeline lance la pipeline de l'action, puis attend sa fin
-func (d TaskDeps) runActionPipeline(_ context.Context, x *tasks.Exec) error {
-	var p actionParams
-	if err := x.Params(&p); err != nil {
-		return err
-	}
+func (d flows) runActionPipeline(_ context.Context, x *tasks.Exec, p ActionParams) error {
 	ci, err := d.Providers.CI(p.CIProvider)
 	if err != nil {
 		return err
@@ -76,3 +73,23 @@ func (d TaskDeps) runActionPipeline(_ context.Context, x *tasks.Exec) error {
 	x.WaitPipeline(ci.ID(), p.Repo, pipeline.ID, pipeline.WebURL, time.Now())
 	return nil
 }
+
+// callWebhook envoie le payload en POST et renvoie le code HTTP ; erreur si >= 400
+func callWebhook(url string, payload map[string]any) (int, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := webhookClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return resp.StatusCode, fmt.Errorf("status %d — %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	return resp.StatusCode, nil
+}
+
+var webhookClient = &http.Client{Timeout: 10 * time.Second}
