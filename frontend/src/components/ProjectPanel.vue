@@ -23,7 +23,7 @@
       </div>
       <div class="pipeline-status" v-if="pipeline">
         <span>Pipeline #{{ pipeline.id }}</span>
-        <span :class="['status-badge', pipeline.status]">{{ pipeline.status }}</span>
+        <span :class="['status-badge', pipelineLevel(pipeline.status)]">{{ pipeline.status }}</span>
       </div>
       <div class="info-row"><span>Repo</span><code>{{ project.repo_path }}</code></div>
       <div class="info-row" v-if="project.stack"><span>Stack</span><code>{{ project.stack }}</code></div>
@@ -44,7 +44,7 @@
             <span class="lock" v-if="e.protected" title="Protégé : promotion seulement"><AppIcon name="lock" :size="13" /></span>
             <span class="lock" v-if="e.approval === 'lead'" title="Accord d'un lead de l'équipe pour un developer"><AppIcon name="approval" :size="13" /></span></span>
           <span class="muted" v-if="byEnv(e.name)">
-            <span :class="['dot', byEnv(e.name)!.status]"></span> {{ byEnv(e.name)!.status }}
+            <span :class="['dot', dotLevel(byEnv(e.name)!.status)]"></span> {{ byEnv(e.name)!.status }}
           </span>
           <span class="muted" v-else>non déployé</span>
         </div>
@@ -52,7 +52,7 @@
           <a v-if="byEnv(e.name)!.url" :href="byEnv(e.name)!.url" target="_blank" class="deploy-url">{{ byEnv(e.name)!.url }} ↗</a>
           <code class="deploy-image">{{ byEnv(e.name)!.image }}</code>
           <div class="infra" v-for="r in byEnv(e.name)!.infra || []" :key="r.kind + r.name">
-            <span :class="['dot', healthDot(r.health)]"></span> {{ r.kind }} <code>{{ r.name }}</code>
+            <span :class="['dot', dotLevel(r.health)]"></span> {{ r.kind }} <code>{{ r.name }}</code>
             <span class="muted">{{ r.health }}</span>
           </div>
         </template>
@@ -80,7 +80,7 @@
       <h4>Déploiements</h4>
       <div class="deploy-item" v-for="d in deployments" :key="d.provider + d.id">
         <div class="deploy-head">
-          <span><span :class="['dot', d.status]"></span> <AppIcon :name="runtimeKind(d.provider)" :size="13" /> {{ runtimeLabel(d.provider) }}</span>
+          <span><span :class="['dot', dotLevel(d.status)]"></span> <AppIcon :name="runtimeKind(d.provider)" :size="13" /> {{ runtimeLabel(d.provider) }}</span>
           <span class="muted">{{ d.status }}<template v-if="d.sync"> · {{ d.sync }} / {{ d.health }}</template></span>
         </div>
         <a v-if="d.url" :href="d.url" target="_blank" class="deploy-url">{{ d.url }} ↗</a>
@@ -99,7 +99,7 @@
     </section>
 
     <!-- Secrets de l'appli : réservés à l'équipe (l'API refuse aux autres) -->
-    <ProjectSecrets v-if="allowed && !visitMode" :project="project.name" :service="svc ?? null" />
+    <ProjectSecrets v-if="allowed" :project="project.name" :service="svc ?? null" />
 
     <template v-if="svc">
       <section>
@@ -174,9 +174,10 @@
 </template>
 
 <script setup lang="ts">
+import { dotLevel, pipelineDone, pipelineLevel } from '../lib/status'
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { api, errorMessage, visitMode } from '../api'
-import { ficheURL, healthDot, lifecycle, lifecycleLabel, pipelinesURL, repoWebURL, runtimeKind, runtimeLabel, tier } from '../lib/projects'
+import { api, errorMessage } from '../api'
+import { ficheURL, lifecycle, lifecycleLabel, pipelinesURL, repoWebURL, runtimeKind, runtimeLabel, tier } from '../lib/projects'
 import AppIcon from './AppIcon.vue'
 import { formatValue } from '../lib/parameters'
 import { can, canApprove, canOperate } from '../stores/session'
@@ -238,7 +239,6 @@ watch([() => props.project.name, finishedDeploys], loadReleases, { immediate: tr
 const health = ref<Health[]>([])
 const healthOf = (env: string) => health.value.find(h => h.environment === env)
 async function loadHealth() {
-  if (visitMode) return
   try {
     const { data } = await api.projectHealth(props.project.name)
     health.value = data ?? []
@@ -270,7 +270,7 @@ function pollPipeline(id: string, attempts = 0) {
     try {
       const { data } = await api.getPipelineStatus(props.project.repo_path, id)
       pipeline.value = { id, status: data.status }
-      if (!['success', 'failed', 'canceled'].includes(data.status)) pollPipeline(id, attempts + 1)
+      if (!pipelineDone(data.status)) pollPipeline(id, attempts + 1)
     } catch { /* réessayé au prochain tour */ }
   }, 5000)
 }
@@ -300,14 +300,7 @@ async function deleteProject() {
 section { margin-bottom: 20px; padding-bottom: 20px; border-bottom: 1px solid #f0f0f0; }
 section:last-child { border-bottom: none; }
 h4 { font-size: 11px; text-transform: uppercase; color: #aaa; letter-spacing: .08em; margin-bottom: 10px; font-weight: 600; }
-.btn-ghost { padding: 6px 12px; background: white; border: 1px solid #e2e2e2; border-radius: 6px; cursor: pointer; font-size: 13px; color: #555; text-decoration: none; display: inline-block; }
-.btn-ghost:hover { background: #f5f5f5; }
-.btn-ghost.block { display: block; width: 100%; text-align: center; margin-top: 10px; }
-.btn-danger { color: #c53030; border-color: #feb2b2; }
-.btn-danger:hover { background: #fff5f5; }
-.btn-danger:disabled { opacity: .6; cursor: wait; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.muted { color: #999; }
 .small { font-size: 13px; line-height: 1.5; }
 .small code { font-size: 12px; background: #f4f4f4; padding: 1px 5px; border-radius: 4px; }
 .info-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; font-size: 14px; gap: 10px; }
@@ -316,16 +309,10 @@ h4 { font-size: 11px; text-transform: uppercase; color: #aaa; letter-spacing: .0
 .info-row a { color: #667eea; text-decoration: none; font-size: 13px; }
 .info-row code { font-size: 12px; background: #f4f4f4; padding: 2px 6px; border-radius: 4px; }
 .pipeline-status { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13px; color: #666; padding: 8px 12px; background: #f8f9fb; border-radius: 8px; }
-.status-badge { padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 500; background: #fffbeb; color: #92400e; }
-.status-badge.success { background: #f0fff4; color: #276749; }
-.status-badge.failed { background: #fff5f5; color: #c53030; }
-.status-badge.running { background: #ebf8ff; color: #2b6cb0; }
 .infra { font-size: 12px; margin-top: 6px; display: flex; align-items: center; gap: 6px; }
 .infra code { font-size: 11px; }
 .env-item { background: #f8f9fb; border-radius: 10px; padding: 12px; margin-bottom: 8px; font-size: 13px; }
 .lock { margin-left: 4px; }
-.feedback { margin-top: 8px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
-.feedback.err { background: #fff5f5; color: #c53030; }
 .deploy-item { background: #f8f9fb; border-radius: 10px; padding: 12px; margin-bottom: 8px; font-size: 13px; }
 .deploy-head { display: flex; justify-content: space-between; margin-bottom: 6px; }
 .deploy-url { display: block; color: #667eea; text-decoration: none; font-weight: 500; margin-bottom: 4px; word-break: break-all; }
@@ -342,4 +329,5 @@ h4 { font-size: 11px; text-transform: uppercase; color: #aaa; letter-spacing: .0
 .link-item { display: flex; justify-content: space-between; align-items: center; color: #667eea; text-decoration: none; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 4px; transition: background .1s; }
 .link-item:hover { background: #f0f4ff; }
 .link-arrow { color: #aaa; }
+.btn-ghost.block { margin-top: 10px; }
 </style>

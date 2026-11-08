@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { api } from '../api'
+import { api, errorMessage } from '../api'
 import type { Role, User } from '../types'
 
 // Utilisateur connecté et son rôle (viewer < developer < lead < admin), lus sur
@@ -7,17 +7,23 @@ import type { Role, User } from '../types'
 // rôle ne permet pas.
 const rank: Record<Role, number> = { '': 0, viewer: 1, developer: 2, lead: 3, admin: 4 }
 
-export const session = reactive<{ loaded: boolean; authEnabled: boolean; user: User | null }>({
+export const session = reactive<{ loaded: boolean; authEnabled: boolean; user: User | null; error: string | null }>({
   loaded: false,
   authEnabled: false,
   user: null,
+  error: null, // Symphony injoignable : l'interface le dit au lieu de rester vide
 })
 
 export async function loadSession() {
-  const { data } = await api.me() // 401 : l'intercepteur d'api.ts redirige vers la connexion
-  session.authEnabled = data.auth_enabled
-  session.user = data.user
-  session.loaded = true
+  try {
+    const { data } = await api.me() // 401 : l'intercepteur d'api.ts redirige vers la connexion
+    session.authEnabled = data.auth_enabled
+    session.user = data.user
+    session.loaded = true
+    session.error = null
+  } catch (e) {
+    session.error = errorMessage(e)
+  }
 }
 
 // can('developer') : le rôle de l'utilisateur est au moins developer

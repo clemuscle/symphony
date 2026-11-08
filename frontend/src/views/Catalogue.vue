@@ -26,7 +26,7 @@
           <span class="gp-tag" v-if="st.type">{{ st.type }}</span>
           <span class="gp-tag runtime"><AppIcon :name="runtimeKind(st.runtime_provider)" :size="12" /> {{ runtimeLabel(st.runtime_provider) }}</span>
           <span class="gp-tag official" v-if="st.official" title="Catalogue officiel de Symphony">officielle</span>
-          <span class="gp-tag" v-if="st.parameters.length">{{ st.parameters.length }} paramètre{{ st.parameters.length > 1 ? 's' : '' }}</span>
+          <span class="gp-tag" v-if="st.parameters.length">{{ st.parameters.length }} paramètre{{ plural(st.parameters.length) }}</span>
         </div>
         <button class="btn-primary gp-cta" v-if="can('developer')" @click.stop="select(st)">Créer un projet</button>
       </div>
@@ -157,6 +157,7 @@
 </template>
 
 <script setup lang="ts">
+import { plural } from '../lib/format'
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { lifecycleLabels, runtimeKind } from '../lib/projects'
@@ -269,11 +270,11 @@ async function syncStacks() {
 // La création est une tâche : l'API répond tout de suite (202) et la
 // progression arrive en direct par le flux des tâches
 async function createProject() {
+  const st = selected.value
+  if (!st) return
   creating.value = true
   createTaskId.value = null
   createError.value = null
-  const st = selected.value
-  if (!st) return
   try {
     const { data } = await api.createProject({
       ...form.value,
@@ -290,16 +291,7 @@ async function createProject() {
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; gap: 16px; }
-h2 { font-size: 22px; font-weight: 700; }
-.subtitle { color: #888; font-size: 13px; margin-top: 4px; max-width: 640px; }
-.btn-primary { padding: 9px 20px; background: #667eea; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; }
-.btn-primary:disabled { opacity: .5; cursor: not-allowed; }
-.btn-ghost { padding: 6px 12px; background: transparent; border: 1px solid #e2e2e2; border-radius: 6px; cursor: pointer; font-size: 13px; color: #555; white-space: nowrap; }
-.btn-ghost:hover { background: #f5f5f5; }
-.state { color: #888; padding: 40px; text-align: center; }
 .state-sm { color: #888; font-size: 13px; padding: 12px 0; }
-.empty { color: #888; text-align: center; padding: 40px; grid-column: 1/-1; font-size: 14px; }
 .gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin-bottom: 24px; }
 .gp-card { border: 2px solid #e2e2e2; border-radius: 12px; padding: 18px; cursor: pointer; transition: all .15s; background: white; display: flex; flex-direction: column; }
 .gp-card:hover { border-color: #667eea; transform: translateY(-2px); box-shadow: 0 4px 12px #667eea15; }
@@ -346,4 +338,6 @@ h3 { font-size: 17px; font-weight: 700; }
 .result-card.err { background: #fff5f5; border: 1px solid #feb2b2; color: #c53030; }
 .fade-enter-active, .fade-leave-active { transition: opacity .2s, transform .2s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; transform: translateY(-6px); }
+.page-header .subtitle { max-width: 640px; }
+.state { padding: 40px; }
 </style>

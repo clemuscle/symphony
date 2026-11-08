@@ -1,4 +1,5 @@
 import type { AdminStatus, ProviderCheck, ProviderKind, ProviderStatus } from '../types'
+import { plural } from './format'
 
 export const kindLabels: Record<ProviderKind, string> = {
   scm: 'Forge (SCM)',
@@ -9,20 +10,6 @@ export const kindLabels: Record<ProviderKind, string> = {
   identity: 'Identité',
   notifications: 'Notifications',
   observability: 'Observabilité',
-}
-
-// ago : « il y a 12 s », « il y a 3 min »… puis la date, en français quelle
-// que soit la langue du navigateur
-export function ago(iso: string | undefined, now: Date = new Date()): string {
-  if (!iso) return 'jamais'
-  const at = new Date(iso)
-  if (at.getFullYear() < 2000) return 'jamais' // date zéro de Go
-  const s = Math.round((now.getTime() - at.getTime()) / 1000)
-  if (s < 5) return "à l'instant"
-  if (s < 60) return `il y a ${s} s`
-  if (s < 3600) return `il y a ${Math.floor(s / 60)} min`
-  if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`
-  return 'le ' + at.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
 export type Level = 'ok' | 'error' | 'unknown'
@@ -54,20 +41,20 @@ export function problems(s: AdminStatus, checks: ProviderCheck[] = []): string[]
   if (failed.size) out.push(`${failed.size} provider${failed.size > 1 ? 's' : ''} en erreur`)
   if (s.stacks.error) out.push('Repo des stacks illisible')
   const refused = s.stacks.refused.length
-  if (refused) out.push(`${refused} stack${refused > 1 ? 's' : ''} refusée${refused > 1 ? 's' : ''}`)
+  if (refused) out.push(`${refused} stack${plural(refused)} refusée${plural(refused)}`)
   const fiches = s.catalogue.errors.length
-  if (fiches) out.push(`${fiches} fiche${fiches > 1 ? 's' : ''} catalogue en erreur`)
+  if (fiches) out.push(`${fiches} fiche${plural(fiches)} catalogue en erreur`)
   if (s.catalogue.error) out.push('Catalogue : liste des projets illisible')
   const legacy = s.catalogue.legacy?.length ?? 0
-  if (legacy) out.push(`${legacy} fiche${legacy > 1 ? 's' : ''} à l'ancien format`)
+  if (legacy) out.push(`${legacy} fiche${plural(legacy)} à l'ancien format`)
   const unreadable = s.discovery.sources.filter(src => src.error).length
-  if (unreadable) out.push(`Découverte : ${unreadable} groupe${unreadable > 1 ? 's' : ''} illisible${unreadable > 1 ? 's' : ''}`)
+  if (unreadable) out.push(`Découverte : ${unreadable} groupe${plural(unreadable)} illisible${plural(unreadable)}`)
   const found = s.discovery.errors.length
-  if (found) out.push(`Découverte : ${found} repo${found > 1 ? 's' : ''} en erreur`)
+  if (found) out.push(`Découverte : ${found} repo${plural(found)} en erreur`)
   const orphans = s.discovery.orphans.length
-  if (orphans) out.push(`Découverte : ${orphans} projet${orphans > 1 ? 's' : ''} que sa source ne donne plus`)
+  if (orphans) out.push(`Découverte : ${orphans} projet${plural(orphans)} que sa source ne donne plus`)
   const warnings = (s.config.warnings || []).length + (s.stacks.warnings || []).length
-  if (warnings) out.push(`${warnings} point${warnings > 1 ? 's' : ''} à corriger (ancien format…)`)
+  if (warnings) out.push(`${warnings} point${plural(warnings)} à corriger (ancien format…)`)
   return out
 }
 

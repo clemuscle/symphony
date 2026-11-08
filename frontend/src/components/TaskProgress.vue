@@ -48,6 +48,7 @@
 </template>
 
 <script setup lang="ts">
+import { time } from '../lib/format'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { api, errorMessage } from '../api'
 import { awaitingApproval, decision, deployTarget, taskTitle } from '../lib/tasks'
@@ -127,7 +128,7 @@ let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => { timer = setInterval(() => { now.value = Date.now() }, 1000) })
 onUnmounted(() => clearInterval(timer))
 
-const when = computed(() => new Date(props.task.created_at).toLocaleTimeString('fr-FR'))
+const when = computed(() => time(props.task.created_at))
 const duration = computed(() => {
   const end = props.task.finished_at ? new Date(props.task.finished_at).getTime() : now.value
   const s = Math.max(0, Math.round((end - new Date(props.task.created_at).getTime()) / 1000))

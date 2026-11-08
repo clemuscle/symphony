@@ -46,7 +46,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
-import { ago } from '../lib/admin'
+import { ago } from '../lib/format'
 import { missing, secretRef, usageLabel, usages } from '../lib/secrets'
 import type { ProjectSecrets, Service } from '../types'
 import AppIcon from './AppIcon.vue'
@@ -125,7 +125,6 @@ async function copy(text: string) {
 
 <style scoped>
 h4 { font-size: 11px; text-transform: uppercase; color: #aaa; letter-spacing: .08em; margin-bottom: 10px; font-weight: 600; }
-.muted { color: #999; }
 .small { font-size: 13px; line-height: 1.5; margin-bottom: 10px; }
 code { font-size: 12px; background: #f4f4f4; padding: 1px 5px; border-radius: 4px; word-break: break-all; }
 .secret { background: #f8f9fb; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; }
@@ -134,16 +133,10 @@ code { font-size: 12px; background: #f4f4f4; padding: 1px 5px; border-radius: 4p
 .key-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .actions { display: flex; gap: 10px; }
 .uses { margin-top: 2px; }
-.link { background: none; border: none; color: #667eea; cursor: pointer; font-size: 12px; padding: 0; }
-.link.danger { color: #c53030; }
-.link:disabled { opacity: .5; cursor: wait; }
 .missing { font-size: 12px; color: #b7791f; background: #fffbeb; border-radius: 6px; padding: 6px 10px; margin-bottom: 6px; }
 .secret-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
 .secret-form input { padding: 6px 8px; border: 1px solid #e2e2e2; border-radius: 6px; font-size: 13px; min-width: 0; }
 .secret-form input[type="password"] { grid-column: 1 / -1; }
-.btn-ghost { grid-column: 1 / -1; padding: 6px 12px; background: white; border: 1px solid #e2e2e2; border-radius: 6px; cursor: pointer; font-size: 13px; color: #555; }
-.btn-ghost:hover { background: #f5f5f5; }
-.feedback { margin-top: 8px; padding: 8px 12px; border-radius: 6px; font-size: 12px; }
-.feedback.ok { background: #f0fff4; color: #276749; }
-.feedback.err { background: #fff5f5; color: #c53030; }
+.btn-ghost { grid-column: 1 / -1; }
+.feedback { font-size: 12px; }
 </style>

@@ -1,5 +1,5 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: sans-serif; background: #f5f5f5; color: #1a1a1a; }
+body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f0f2f5; color: #1a1a1a; }
 
 /* Badges et pastilles d'état, partagés par les cartes et le panneau des projets */
 .tier-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px; border-radius: 20px; font-weight: 500; }
@@ -13,10 +13,49 @@ body { font-family: sans-serif; background: #f5f5f5; color: #1a1a1a; }
 .lifecycle-badge.experimental { background: #faf5ff; color: #6b46c1; }
 .lifecycle-badge.deprecated { color: #999; text-decoration: line-through; }
 .discovered-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 8px; border-radius: 20px; background: #fefcbf; color: #744210; }
+
+/* ─── Primitives partagées : une définition, les composants n'en gardent que leurs écarts ─── */
+
+/* En-tête et états d'une page */
+.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+.page-header h2 { font-size: 22px; font-weight: 700; }
+.page-header .subtitle { color: #888; font-size: 13px; margin-top: 4px; }
+.state { color: #888; text-align: center; padding: 60px; }
+.state.err { color: #c53030; }
+.empty { color: #888; text-align: center; padding: 40px; grid-column: 1/-1; font-size: 14px; }
+.muted { color: #999; }
+
+/* Boutons et liens d'action */
+.btn-primary { padding: 9px 20px; background: #667eea; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; text-decoration: none; white-space: nowrap; }
+.btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+.btn-ghost { display: inline-block; padding: 6px 12px; background: white; border: 1px solid #e2e2e2; border-radius: 6px; cursor: pointer; font-size: 13px; color: #555; text-decoration: none; white-space: nowrap; }
+.btn-ghost:hover { background: #f5f5f5; }
+.btn-ghost.block { display: block; width: 100%; text-align: center; margin-top: 8px; }
+.btn-danger { color: #c53030; border-color: #feb2b2; }
+.btn-danger:hover { background: #fff5f5; }
+.btn-danger:disabled { opacity: .6; cursor: wait; }
+.link { background: none; border: none; color: #667eea; cursor: pointer; font-size: 12px; padding: 0; }
+.link.danger { color: #c53030; }
+.link:disabled { opacity: .5; cursor: wait; }
+
+/* Retour d'une action */
+.feedback { margin-top: 8px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
+.feedback.ok { background: #f0fff4; color: #276749; }
+.feedback.err { background: #fff5f5; color: #c53030; }
+
+/* Pastille d'état (classe : un état de lib/status.ts) */
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #cbd5e0; flex-shrink: 0; }
-.dot.running { background: #38a169; }
-.dot.deploying { background: #ecc94b; }
+.dot.ok { background: #38a169; }
+.dot.warn { background: #d69e2e; }
 .dot.error { background: #e53e3e; }
+.dot.off { background: #a0aec0; }
+
+/* Badge d'état (classe : un niveau de lib/status.ts) */
+.status-badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 500; background: #f4f4f4; color: #666; }
+.status-badge.ok { background: #f0fff4; color: #276749; }
+.status-badge.warn { background: #fffbeb; color: #92400e; }
+.status-badge.error { background: #fff5f5; color: #c53030; }
+.status-badge.off { background: #f4f4f4; color: #888; }
 
 /* Mode visite : le bandeau s'ajoute à l'en-tête, le panneau des projets descend d'autant */
 .layout.visit aside.panel { top: 88px; height: calc(100vh - 88px); }

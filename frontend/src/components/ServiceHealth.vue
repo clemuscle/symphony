@@ -1,7 +1,7 @@
 <template>
   <div class="health" v-if="health.metrics_provider || health.logs_provider">
     <div class="health-head" v-if="health.metrics_provider">
-      <span :class="['dot', state]" :title="stateLabel"></span>
+      <span :class="['dot', dotLevel(level(health))]" :title="stateLabel"></span>
       <span class="muted" v-if="s && s.request_rate == null">pas de trafic (5 min)<template v-if="s.up != null"> · {{ percent(s.up, 0) }} des instances répondent</template></span>
       <template v-else-if="s">
         <span title="Requêtes par seconde (5 min)">{{ rate(s.request_rate) }}</span>
@@ -47,6 +47,8 @@
 </template>
 
 <script setup lang="ts">
+import { time } from '../lib/format'
+import { dotLevel } from '../lib/status'
 import { computed, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { latency, level, percent, rate, sparkline } from '../lib/health'
@@ -56,7 +58,6 @@ import AppIcon from './AppIcon.vue'
 const props = defineProps<{ project: string; health: ServiceHealth; canLogs: boolean }>()
 
 const s = computed(() => props.health.signals)
-const state = computed(() => ({ ok: 'running', warn: 'deploying', error: 'error', unknown: '' })[level(props.health)])
 const stateLabel = computed(() => ({ ok: 'sain', warn: 'à surveiller', error: 'en difficulté', unknown: 'sans mesure' })[level(props.health)])
 const path = computed(() => sparkline((s.value?.requests ?? []).map(p => p.value)))
 const sloClass = (met: boolean | undefined) => (met === false ? 'bad' : met ? 'good' : 'muted')
@@ -89,7 +90,6 @@ async function loadLogs() {
   }
 }
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR')
 </script>
 
 <style scoped>
@@ -98,18 +98,13 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR')
 .slo { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
 .good { color: #276749; }
 .bad { color: #c53030; font-weight: 500; }
-.muted { color: #999; }
 .err { color: #b7791f; margin-top: 4px; }
 .spark { width: 80px; height: 18px; color: #667eea; }
-.link { background: none; border: none; color: #667eea; cursor: pointer; font-size: 12px; padding: 0; margin-top: 6px; }
 .logs { margin-top: 6px; }
 .logs-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
 .logs-bar input:not([type]) { flex: 1; min-width: 80px; padding: 3px 6px; border: 1px solid #e2e2e2; border-radius: 4px; font-size: 12px; }
 .logs-bar select { font-size: 12px; }
 pre { background: #1a1a2e; color: #e2e8f0; font-size: 11px; padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 .t { color: #a0aec0; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e0; display: inline-block; }
-.dot.running { background: #38a169; }
-.dot.deploying { background: #d69e2e; }
-.dot.error { background: #e53e3e; }
+.link { margin-top: 6px; }
 </style>

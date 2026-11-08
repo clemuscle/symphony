@@ -16,7 +16,7 @@
     </div>
 
     <div class="deploy-line" v-for="d in deployments" :key="d.provider + d.id">
-      <span :class="['dot', d.status]"></span>
+      <span :class="['dot', dotLevel(d.status)]"></span>
       <span class="deploy-rt"><AppIcon :name="runtimeKind(d.provider)" :size="13" /> {{ runtimeLabel(d.provider) }}</span>
       <a v-if="d.url && d.status === 'running'" :href="d.url" target="_blank" @click.stop>{{ shortURL(d.url) }} ↗</a>
       <span v-else class="muted">{{ d.status }}</span>
@@ -31,6 +31,7 @@
 </template>
 
 <script setup lang="ts">
+import { dotLevel } from '../lib/status'
 import { computed } from 'vue'
 import { lifecycle, lifecycleLabel, owner, runtimeKind, runtimeLabel, shortURL, tier } from '../lib/projects'
 import AppIcon from './AppIcon.vue'
@@ -59,5 +60,4 @@ const task = computed(() => activeTaskFor(props.project.name))
 .deploy-rt { color: #555; white-space: nowrap; }
 .project-task { font-size: 12px; color: #4c51bf; background: #ebf4ff; border-radius: 6px; padding: 6px 10px; margin-top: 8px; }
 .no-fiche { font-size: 12px; color: #92400e; background: #fffbeb; border-radius: 6px; padding: 6px 10px; margin-top: 8px; }
-.muted { color: #999; }
 </style>
