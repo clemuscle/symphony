@@ -289,7 +289,7 @@ func catalogueFile(base string, p CreateParams, stack *gitops.Stack, repo *provi
 	}
 
 	fiche, err := gitops.RenderFiche(svc,
-		"# Fiche catalogue du service (Component Backstage), lue par Symphony toutes les 15 s.\n"+
+		"# Fiche catalogue du service (Component Backstage), lue par Symphony.\n"+
 			"# À tenir à jour par l'équipe : owner, tier, SLO, liens, dépendances, actions.\n")
 	if err != nil {
 		return "", fmt.Errorf("fiche catalogue: %w", err)

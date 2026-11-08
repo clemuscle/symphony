@@ -102,15 +102,6 @@ func (db *DB) ListReleases(f ReleaseFilter) ([]Deployment, error) {
 	return db.queryReleases(where+` ORDER BY id DESC LIMIT $4`, f.Project, anyEnv, env, f.Limit)
 }
 
-// GetRelease : la version id de l'historique, nil si elle n'existe pas
-func (db *DB) GetRelease(id int) (*Deployment, error) {
-	list, err := db.queryReleases(`id = $1`, id)
-	if err != nil || len(list) == 0 {
-		return nil, err
-	}
-	return &list[0], nil
-}
-
 func (db *DB) queryReleases(where string, args ...any) ([]Deployment, error) {
 	rows, err := db.Query(`SELECT `+releaseColumns+` FROM deployments WHERE `+where, args...)
 	if err != nil {

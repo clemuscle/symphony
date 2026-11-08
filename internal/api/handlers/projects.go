@@ -233,6 +233,8 @@ type projectView struct {
 	Service *catalogue.Service `json:"service"`
 	// Environnements du projet, avec son runtime dans chacun
 	Environments []environments.Environment `json:"environments"`
+	// Deleting : une suppression est en cours
+	Deleting bool `json:"deleting,omitempty"`
 }
 
 func ListProjects(d *app.Deps) http.HandlerFunc {
@@ -258,8 +260,7 @@ func ListProjects(d *app.Deps) http.HandlerFunc {
 		}
 		views := make([]projectView, len(projects))
 		for i, p := range projects {
-			p.Deleting = deleting[p.Name]
-			views[i] = projectView{Project: p, Environments: projectEnvironments(envs, stacks, &p)}
+			views[i] = projectView{Project: p, Environments: projectEnvironments(envs, stacks, &p), Deleting: deleting[p.Name]}
 			if svc, ok := store.Get(p.Name); ok {
 				views[i].Service = &svc
 			}

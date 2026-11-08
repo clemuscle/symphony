@@ -91,11 +91,10 @@ func (a *Authenticator) discover(ctx context.Context) (*oidc.Provider, *oidc.IDT
 	if a.provider != nil {
 		return a.provider, a.verifier, nil
 	}
-	discovery := a.cfg.Issuer
-	if a.cfg.DiscoveryURL != "" {
+	discovery := a.cfg.Discovery()
+	if discovery != a.cfg.Issuer {
 		// Découverte lue ailleurs, mais l'issuer attendu reste celui du navigateur
 		ctx = oidc.InsecureIssuerURLContext(ctx, a.cfg.Issuer)
-		discovery = a.cfg.DiscoveryURL
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

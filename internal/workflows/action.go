@@ -26,8 +26,24 @@ type ActionParams struct {
 	WebhookURL string            `json:"webhook_url,omitempty"`
 	CIProvider string            `json:"ci_provider,omitempty"`
 	Repo       string            `json:"repo,omitempty"`
-	Ref        string            `json:"ref,omitempty"` // branche du repo ; vide : main
-	Vars       map[string]string `json:"vars,omitempty"`
+	Ref        string            `json:"ref,omitempty"`      // branche du repo ; vide : main
+	Pipeline   string            `json:"pipeline,omitempty"` // pipeline de l'action (fiche), facultatif
+}
+
+// vars : les variables de la pipeline d'une action, ses inputs (déclarés par
+// la fiche) et celles de Symphony, que les CI des stacks lisent (un workflow
+// GitHub les déclare toutes en entrées de workflow_dispatch)
+func (p ActionParams) vars() map[string]string {
+	vars := make(map[string]string, len(p.Inputs)+3)
+	for k, v := range p.Inputs {
+		vars[k] = v
+	}
+	vars["SYMPHONY_SERVICE"] = p.Service
+	vars["SYMPHONY_ACTION"] = p.Action
+	if p.Pipeline != "" {
+		vars["SYMPHONY_PIPELINE"] = p.Pipeline
+	}
+	return vars
 }
 
 func (d flows) callActionWebhook(_ context.Context, x *tasks.Exec, p ActionParams) error {
@@ -54,7 +70,7 @@ func (d flows) runActionPipeline(_ context.Context, x *tasks.Exec, p ActionParam
 	var pipeline provider.Pipeline
 	if !x.Get(ResultPipeline, &pipeline) {
 		x.Progress("lancement sur %s", p.Repo)
-		started, err := ci.TriggerPipeline(p.Repo, cmp.Or(p.Ref, provider.DefaultBranch), p.Vars)
+		started, err := ci.TriggerPipeline(p.Repo, cmp.Or(p.Ref, provider.DefaultBranch), p.vars())
 		if err != nil {
 			return fmt.Errorf("pipeline: %w", err)
 		}

@@ -391,6 +391,15 @@ type OIDCSettings struct {
 	GroupsClaim  string // défaut : groups
 }
 
+// Discovery : où lire la découverte OIDC (DiscoveryURL, sinon Issuer) ;
+// l'issuer attendu dans les jetons reste Issuer
+func (s OIDCSettings) Discovery() string {
+	if s.DiscoveryURL != "" {
+		return s.DiscoveryURL
+	}
+	return s.Issuer
+}
+
 type Group struct {
 	Name string `json:"name"`
 	Path string `json:"path"` // chemin complet dans l'annuaire (/parent/enfant)

@@ -121,15 +121,6 @@ func TriggerAction(d *app.Deps) http.HandlerFunc {
 				return
 			}
 
-			vars := make(map[string]string, len(inputs)+3)
-			for k, v := range inputs {
-				vars[k] = v
-			}
-			vars["SYMPHONY_SERVICE"] = svcName
-			vars["SYMPHONY_ACTION"] = actionName
-			if action.Pipeline != "" {
-				vars["SYMPHONY_PIPELINE"] = action.Pipeline
-			}
 			submit(w, r, runner, db, workflows.KindActionPipeline, resource, workflows.ActionParams{
 				Service:    svcName,
 				Action:     actionName,
@@ -137,7 +128,7 @@ func TriggerAction(d *app.Deps) http.HandlerFunc {
 				CIProvider: ci.ID,
 				Repo:       repoPath,
 				Ref:        proj.Branch,
-				Vars:       vars,
+				Pipeline:   action.Pipeline,
 			}, map[string]any{"action": actionName, "mode": "pipeline", "ci_provider": ci.ID, "repo": repoPath, "inputs": inputs})
 
 		default:

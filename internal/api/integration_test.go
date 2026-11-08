@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/clemuscle/symphony/internal/api/handlers"
 	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/catalogue"
@@ -126,7 +125,7 @@ func TestIntegration(t *testing.T) {
 	})
 	runner := tasks.NewRunner(db, providers.CI)
 	runner.PollInterval = 100 * time.Millisecond
-	discovery := gitops.NewDiscoverer(providers, handlers.DiscoveryStore{DB: db, Providers: providers}, syncer.File, syncer.ForceSync)
+	discovery := gitops.NewDiscoverer(providers, app.DiscoveryStore{DB: db, Providers: providers}, syncer.File, syncer.ForceSync)
 	deps := &app.Deps{
 		Providers: providers, Live: live, DB: db, Store: store, Syncer: syncer, Discovery: discovery,
 		Stacks: stacks, Runner: runner, Security: auth.NewHolder(func() *auth.Policy { return live.Get().Policy }),

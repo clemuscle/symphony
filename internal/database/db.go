@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
@@ -25,15 +26,17 @@ type DB struct {
 	*sql.DB
 }
 
-func Connect() (*DB, error) {
-	dsn := fmt.Sprintf(
-		"host=%s port=%s dbname=%s user=%s password=%s sslmode=disable",
-		getEnv("DB_HOST", "localhost"),
-		getEnv("DB_PORT", "5432"),
-		getEnv("DB_NAME", "symphony"),
-		getEnv("DB_USER", "symphony"),
-		getEnv("DB_PASSWORD", "symphony123"),
-	)
+// EnvDSN : la base décrite par les variables DB_HOST, DB_PORT, DB_NAME,
+// DB_USER et DB_PASSWORD (défauts : la base locale de développement)
+func EnvDSN() string {
+	env := func(key, def string) string { return cmp.Or(os.Getenv(key), def) }
+	return fmt.Sprintf("host=%s port=%s dbname=%s user=%s password=%s sslmode=disable",
+		env("DB_HOST", "localhost"), env("DB_PORT", "5432"), env("DB_NAME", "symphony"),
+		env("DB_USER", "symphony"), env("DB_PASSWORD", "symphony123"))
+}
+
+// Connect ouvre la base dsn
+func Connect(dsn string) (*DB, error) {
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
@@ -109,10 +112,3 @@ func (db *DB) Migrate() error {
 
 // migrationLock : clé du verrou consultatif des migrations
 const migrationLock = 7_171_100
-
-func getEnv(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}

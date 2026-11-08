@@ -29,9 +29,6 @@ func (db *DB) LogAudit(action, resource string, details map[string]any, userID, 
 }
 
 func (db *DB) ListAudit(limit int) ([]AuditEntry, error) {
-	if limit == 0 {
-		limit = 50
-	}
 	rows, err := db.Query(`
 		SELECT id, action, COALESCE(resource,''), COALESCE(details,'null'), COALESCE(user_id,''), COALESCE(ip_address,''), created_at
 		FROM audit_log ORDER BY created_at DESC LIMIT $1`, limit)

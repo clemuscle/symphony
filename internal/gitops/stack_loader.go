@@ -33,7 +33,6 @@ type StackSource struct {
 type StackLoader struct {
 	providers *provider.Registry
 	official  fs.FS // catalogue officiel : <nom>/stack.yaml
-	interval  time.Duration
 
 	reloadMu sync.Mutex // un rechargement à la fois, sinon un ancien pourrait écraser un récent
 
@@ -96,7 +95,6 @@ func NewStackLoader(providers *provider.Registry, official fs.FS, src StackSourc
 		providers: providers,
 		official:  official,
 		source:    normalizeSource(src),
-		interval:  15 * time.Second,
 	}
 }
 
@@ -119,9 +117,9 @@ func (l *StackLoader) Start() {
 	src := l.source
 	l.mu.RUnlock()
 	slog.Info("stacks : chargement", "repo", src.Repo, "branch", src.Branch, "path", src.Path,
-		"official", src.Official, "interval", l.interval)
+		"official", src.Official, "interval", ReloadInterval)
 	l.Reload()
-	ticker := time.NewTicker(l.interval)
+	ticker := time.NewTicker(ReloadInterval)
 	for range ticker.C {
 		l.Reload()
 	}
@@ -188,7 +186,7 @@ func (l *StackLoader) Reload() {
 	metrics.Reload("stacks", "ok")
 	metrics.Stacks.Set(float64(len(loaded)))
 
-	// Rechargé toutes les 15 s : on ne journalise que ce qui change
+	// Rechargé à chaque ReloadInterval : on ne journalise que ce qui change
 	if changed {
 		for _, line := range lines {
 			slog.Warn("stack refusée", "detail", line)

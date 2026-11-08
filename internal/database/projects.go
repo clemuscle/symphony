@@ -37,8 +37,6 @@ type Project struct {
 	DiscoveredFrom string    `json:"discovered_from"`
 	CreatedBy      string    `json:"created_by"`
 	CreatedAt      time.Time `json:"created_at"`
-	// Deleting n'est pas en base : renseigné par l'API pendant une suppression en cours
-	Deleting bool `json:"deleting,omitempty"`
 }
 
 func (db *DB) CreateProject(p *Project) error {
