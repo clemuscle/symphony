@@ -102,6 +102,16 @@ export interface Project {
   deleting?: boolean
   service: Service | null // fiche catalogue, absente si le repo n'en a pas
   environments: Environment[] // vide : pas d'environnements configurés
+  platform: string // forge du repo (gitlab, github)
+  links: { repo: string; pipelines?: string; fiche?: string } // pages du projet dans sa forge
+}
+
+// Un provider en place (GET /api/v1/providers, par section)
+export interface ProviderInfo {
+  id: string
+  type: string // gitlab, argocd, docker…
+  platform?: string // forge d'un SCM, d'un CI ou d'un registry
+  default: boolean
 }
 
 // Stack : modèle de projet, du repo de l'entreprise ou du catalogue officiel

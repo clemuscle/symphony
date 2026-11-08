@@ -273,8 +273,7 @@ async function runChecks() {
 async function sync() {
   syncing.value = true
   try {
-    await api.sync()
-    await new Promise(r => setTimeout(r, 1500))
+    await api.sync() // répond une fois fiches et stacks relues
     await load()
   } catch (e) {
     error.value = errorMessage(e)

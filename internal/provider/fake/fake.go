@@ -88,6 +88,9 @@ type forgeSCM struct{ f *Forge }
 
 func (s forgeSCM) ID() string       { return "gitlab" }
 func (s forgeSCM) Platform() string { return provider.PlatformGitLab }
+func (s forgeSCM) FileURL(web, branch, path string) string {
+	return web + "/-/blob/" + branch + "/" + path
+}
 
 func (s forgeSCM) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, error) {
 	s.f.mu.Lock()

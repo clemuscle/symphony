@@ -29,4 +29,8 @@ export function taskTitle(task: Pick<Task, 'kind' | 'result'>): string {
 
 // La tâche attend l'accord d'un lead
 export const awaitingApproval = (task: Pick<Task, 'status' | 'wait'>): boolean =>
-  !!task.wait?.approval && (task.status === 'PENDING' || task.status === 'RUNNING')
+  !!task.wait?.approval && taskActive(task)
+
+// taskActive, taskDone : la tâche est en cours, ou finie (réussie ou non)
+export const taskActive = (t: Pick<Task, 'status'>): boolean => t.status === 'PENDING' || t.status === 'RUNNING'
+export const taskDone = (t: Pick<Task, 'status'>): boolean => !taskActive(t)

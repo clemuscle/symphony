@@ -11,7 +11,7 @@
           <span :class="['dot', dotLevel(r.status)]" :title="r.status"></span>
           <code :title="releaseRef(r)">{{ shortTag(r.tag) }}</code>
           <span class="muted">{{ originLabels[r.origin] }} · {{ r.deployed_by }} · {{ ago(r.created_at) }}<template v-if="r.approved_by"> · approuvé par {{ r.approved_by }}</template></span>
-          <button class="link" v-if="allowed && r.id !== history[0].id && ranOnce(r) && r.tag && r.tag !== 'latest'"
+          <button class="link" v-if="allowed && r.id !== history[0].id && rollbackable(r)"
             :disabled="busy" @click="rollback(r)">revenir</button>
         </li>
       </ol>
@@ -26,7 +26,7 @@ import { dotLevel } from '../lib/status'
 import { computed, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { ago } from '../lib/format'
-import { originLabels, ranOnce, releaseRef, rollbackTarget, shortTag } from '../lib/releases'
+import { originLabels, releaseRef, rollbackable, rollbackTarget, shortTag } from '../lib/releases'
 import { taskStore, trackTask } from '../stores/tasks'
 import type { Release } from '../types'
 import AppIcon from './AppIcon.vue'

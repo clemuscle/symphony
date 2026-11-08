@@ -14,6 +14,13 @@ export const originLabels: Record<ReleaseOrigin, string> = {
 // ranOnce : la version a démarré dans son environnement (même arrêtée depuis)
 export const ranOnce = (r: Pick<Release, 'status'>): boolean => r.status === 'running' || r.status === 'stopped'
 
+// mutableTag : un tag (vide : latest) qui ne désigne pas une version (même
+// règle que provider.MutableTag)
+export const mutableTag = (tag: string): boolean => !tag || tag === 'latest'
+
+// rollbackable : une version à laquelle on peut revenir
+export const rollbackable = (r: Pick<Release, 'status' | 'tag'>): boolean => ranOnce(r) && !mutableTag(r.tag)
+
 // latestReleases : la dernière version de chaque projet dans chaque
 // environnement, comme GET /releases?latest=true (le mode visite la calcule)
 export function latestReleases(list: Release[]): Release[] {
@@ -39,5 +46,5 @@ export function byProjectEnv(list: Release[]): Record<string, Record<string, Rel
 export function rollbackTarget(history: Release[], current = ''): Release | undefined {
   const sorted = [...history].sort((a, b) => b.id - a.id)
   const now = current || (sorted[0] ? releaseRef(sorted[0]) : '')
-  return sorted.find(r => ranOnce(r) && r.tag && r.tag !== 'latest' && releaseRef(r) !== now)
+  return sorted.find(r => rollbackable(r) && releaseRef(r) !== now)
 }

@@ -24,7 +24,7 @@
         <div class="gp-tags">
           <span class="gp-tag" v-if="st.language">{{ st.language }}</span>
           <span class="gp-tag" v-if="st.type">{{ st.type }}</span>
-          <span class="gp-tag runtime"><AppIcon :name="runtimeKind(st.runtime_provider)" :size="12" /> {{ runtimeLabel(st.runtime_provider) }}</span>
+          <span class="gp-tag runtime"><AppIcon :name="runtimeKindOf(st.runtime_provider)" :size="12" /> {{ runtimeLabel(st.runtime_provider) }}</span>
           <span class="gp-tag official" v-if="st.official" title="Catalogue officiel de Symphony">officielle</span>
           <span class="gp-tag" v-if="st.parameters.length">{{ st.parameters.length }} paramètre{{ plural(st.parameters.length) }}</span>
         </div>
@@ -61,7 +61,7 @@
             </div>
             <div class="field">
               <label>Port de l'application</label>
-              <input v-model.number="form.port" type="number" placeholder="8080" />
+              <input v-model.number="form.port" type="number" :placeholder="String(DEFAULT_PORT)" />
             </div>
           </div>
 
@@ -160,7 +160,8 @@
 import { plural } from '../lib/format'
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { api, errorMessage } from '../api'
-import { lifecycleLabels, runtimeKind } from '../lib/projects'
+import { DEFAULT_PORT, lifecycleLabels, validName } from '../lib/projects'
+import { runtimeKindOf, runtimeLabelOf } from '../stores/providers'
 import AppIcon from '../components/AppIcon.vue'
 import { keepFile, paramErrors, visible, fillDefaults, type ParamValues } from '../lib/parameters'
 import { can, myTeams } from '../stores/session'
@@ -181,7 +182,7 @@ const nameError = ref('')
 
 type ProjectForm = Omit<CreateProjectRequest, 'stack' | 'parameters' | 'scm_provider' | 'runtime_provider'>
 const emptyForm = (): ProjectForm => ({
-  name: '', description: '', namespace: '', port: 8080,
+  name: '', description: '', namespace: '', port: DEFAULT_PORT,
   owner: myTeams()[0] || '', tier: 'standard', lifecycle: 'staging',
 })
 const form = ref(emptyForm())
@@ -212,10 +213,7 @@ const kubeManifests = computed(() => {
   return k.helm ? `chart Helm ${k.helm}` : `base Kustomize ${k.kustomize}`
 })
 
-const runtimeLabel = (rt: string) => {
-  const kind = runtimeKind(rt)
-  return kind === 'kubernetes' ? 'Kubernetes (Argo CD)' : kind === 'docker' ? 'Docker' : rt || 'runtime par défaut'
-}
+const runtimeLabel = (rt: string) => (rt ? runtimeLabelOf(rt) : 'runtime par défaut')
 
 // Équipes proposées pour le champ owner : groupes de l'annuaire, si le
 // provider d'identité en a un (Keycloak) ; saisie libre sinon
@@ -244,7 +242,7 @@ async function select(st: Stack) {
 
 function validateName() {
   const val = form.value.name
-  nameError.value = val && !/^[a-z0-9-]+$/.test(val) ? 'Uniquement lettres minuscules, chiffres et tirets' : ''
+  nameError.value = val && !validName(val) ? 'Lettres minuscules, chiffres et tirets (pas au début ni à la fin), 63 caractères max.' : ''
 }
 
 async function loadStacks() {
@@ -261,8 +259,7 @@ async function loadStacks() {
 async function syncStacks() {
   syncing.value = true
   try {
-    await api.sync()
-    await new Promise(r => setTimeout(r, 1500))
+    await api.sync() // répond une fois les stacks relues
     await loadStacks()
   } finally { syncing.value = false }
 }

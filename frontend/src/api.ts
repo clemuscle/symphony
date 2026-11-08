@@ -1,7 +1,7 @@
 import axios, { AxiosError } from 'axios'
 import type {
   AdminStatus, Approval, AuditEntry, CreateProjectRequest, Deployment, DeployRequest, Environment, IdentityGroups, Stack,
-  LogLine, Me, Pipeline, Project, ProjectImage, ProjectSecrets, ProviderCheck, Release, ServiceHealth, Task,
+  LogLine, Me, Pipeline, Project, ProviderInfo, ProjectImage, ProjectSecrets, ProviderCheck, Release, ServiceHealth, Task,
 } from './types'
 import { visitAdapter } from './visit/adapter'
 
@@ -106,7 +106,7 @@ export const api = {
     http.post(`/api/v1/deployments/${id}/restart`, null, { params: { provider } }),
 
   // Providers configurés (id par type)
-  getProviders: () => http.get<Record<string, string[]>>('/api/v1/providers'),
+  getProviders: () => http.get<Record<string, ProviderInfo[]>>('/api/v1/providers'),
 
   // Groupes de l'annuaire du provider d'identité (supported: false sans annuaire)
   listIdentityGroups: () => http.get<IdentityGroups>('/api/v1/identity/groups'),

@@ -33,7 +33,7 @@
         </div>
         <div class="field">
           <label>Port de l'appli</label>
-          <input v-model.number="form.port" type="number" placeholder="8080" />
+          <input v-model.number="form.port" type="number" :placeholder="String(DEFAULT_PORT)" />
         </div>
         <div class="field">
           <label>Port hôte (docker)</label>
@@ -80,7 +80,7 @@
           <span :class="['status-badge', dotLevel(d.status)]">{{ d.status }}</span>
         </div>
         <div class="deploy-runtime">
-          <span class="runtime"><AppIcon :name="d.sync ? 'kubernetes' : runtimeKind(d.provider)" :size="13" /> {{ d.provider }}</span>
+          <span class="runtime"><AppIcon :name="runtimeKindOf(d.provider)" :size="13" /> {{ d.provider }}</span>
           <!-- Runtime GitOps : synchronisation avec Git et santé vues par Argo CD -->
           <span v-if="d.sync" :class="['gitops', d.sync]" title="Synchronisation avec Git (Argo CD)">{{ d.sync }}</span>
           <span v-if="d.health" :class="['gitops', d.health]" title="Santé (Argo CD)">{{ d.health }}</span>
@@ -102,13 +102,15 @@
 </template>
 
 <script setup lang="ts">
+import { DEFAULT_PORT } from '../lib/projects'
+import { mutableTag } from '../lib/releases'
 import { dotLevel } from '../lib/status'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, errorMessage } from '../api'
 import AppIcon from '../components/AppIcon.vue'
 import TaskProgress from '../components/TaskProgress.vue'
-import { runtimeKind } from '../lib/icons'
+import { providers, runtimeKindOf } from '../stores/providers'
 import { can, canApprove, canOperate } from '../stores/session'
 import { taskStore, trackTask } from '../stores/tasks'
 import type { Deployment, Environment, Project } from '../types'
@@ -122,9 +124,9 @@ const deployError = ref<string | null>(null)
 
 const form = ref({
   project_name: '', environment: '', image: '', tag: 'latest',
-  port: 8080 as number | '', host_port: null as number | '' | null, runtime_provider: '',
+  port: DEFAULT_PORT as number | '', host_port: null as number | '' | null, runtime_provider: '',
 })
-const runtimes = ref<string[]>([])
+const runtimes = computed(() => (providers.byKind.runtime ?? []).map(p => p.id))
 
 const projects = ref<Project[]>([])
 // Équipe du projet d'un déploiement (le déploiement porte le nom du projet)
@@ -157,7 +159,6 @@ onMounted(() => {
     projects.value = data || []
     if (typeof route.query.project === 'string') form.value.project_name = route.query.project
   }).catch(() => {})
-  api.getProviders().then(({ data }) => { runtimes.value = data.runtime || [] }).catch(() => {})
 })
 
 // Tant qu'un déploiement est en cours (Argo CD synchronise, pods qui
@@ -184,7 +185,7 @@ watch(() => form.value.project_name, async (name) => {
     tags.value = data.tags
     // Par défaut, le dernier tag immuable (sha) : latest bouge, et une version
     // en latest ne peut pas être promue
-    const pinned = data.tags.find(t => t !== 'latest')
+    const pinned = data.tags.find(t => !mutableTag(t))
     if (pinned && (form.value.tag === 'latest' || !data.tags.includes(form.value.tag))) form.value.tag = pinned
     else if (data.tags.length && !data.tags.includes(form.value.tag)) form.value.tag = data.tags[0]
     if (data.port) form.value.port = data.port

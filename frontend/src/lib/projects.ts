@@ -13,30 +13,14 @@ export const lifecycleLabels: Record<string, string> = {
 export const lifecycleLabel = (value: string): string => lifecycleLabels[value] || value
 export const owner = (p: Project): string => p.service?.metadata.owner || p.team || ''
 
-// Icônes (langage, runtime, liens, dépendances) : lib/icons.ts et components/AppIcon.vue
-export { runtimeKind, runtimeLabel } from './icons'
+// Règles du serveur (provider.CheckName, provider.DefaultPort)
+export const DEFAULT_PORT = 8080
+export const validName = (name: string): boolean => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)
 
 export const shortURL = (u: string): string => u.replace(/^https?:\/\//, '')
 
-// URL web du repo : la fiche la donne, sinon on la déduit de l'URL de clone
-export const repoWebURL = (p: Project): string => p.service?.spec.repo || p.repo_url.replace(/\.git$/, '')
-
-export const pipelinesURL = (p: Project): string | undefined =>
-  p.service?.spec.links?.find(l => l.title === 'Pipelines')?.url
-
-// Page d'édition de la fiche dans le repo (GitHub ou GitLab)
-export function ficheURL(p: Project): string {
-  const base = repoWebURL(p)
-  const branch = p.branch || 'main'
-  return base.includes('github.com') ? `${base}/blob/${branch}/catalog-info.yaml` : `${base}/-/blob/${branch}/catalog-info.yaml`
-}
-
 export const deploymentsOf = (p: Project, all: Deployment[]): Deployment[] =>
   all.filter(d => (d.project || d.name) === p.name)
-
-// Le déploiement du projet dans l'environnement env
-export const deploymentIn = (p: Project, env: string, all: Deployment[]): Deployment | undefined =>
-  deploymentsOf(p, all).find(d => d.environment === env)
 
 export interface ProjectFilter { search: string; tier: string; lifecycle: string }
 

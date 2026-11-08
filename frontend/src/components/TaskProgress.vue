@@ -51,7 +51,7 @@
 import { time } from '../lib/format'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { api, errorMessage } from '../api'
-import { awaitingApproval, decision, deployTarget, taskTitle } from '../lib/tasks'
+import { awaitingApproval, decision, deployTarget, taskDone, taskTitle } from '../lib/tasks'
 import { approvalFor, refreshApprovals } from '../stores/approvals'
 import { trackTask } from '../stores/tasks'
 import type { Task } from '../types'
@@ -64,7 +64,7 @@ const props = withDefaults(defineProps<{
 
 type StepState = 'done' | 'current' | 'waiting' | 'failed'
 const icons: Record<StepState, string> = { done: '✓', current: '◐', waiting: '○', failed: '✗' }
-const done = computed(() => props.task.status === 'SUCCESS' || props.task.status === 'FAILED')
+const done = computed(() => taskDone(props.task))
 
 const statusLabels: Record<string, string> = {
   PENDING: 'en file', RUNNING: 'en cours', SUCCESS: 'terminée', FAILED: 'échouée',

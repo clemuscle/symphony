@@ -65,8 +65,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import AppIcon from '../components/AppIcon.vue'
 import { ago } from '../lib/format'
-import { byProjectEnv, originLabels, releaseRef, shortTag } from '../lib/releases'
-import { awaitingApproval, deployTarget } from '../lib/tasks'
+import { byProjectEnv, mutableTag, originLabels, releaseRef, shortTag } from '../lib/releases'
+import { awaitingApproval, deployTarget, taskDone } from '../lib/tasks'
 import { activeTasks, allTasks } from '../stores/tasks'
 import type { Deployment, Environment, Project, Release } from '../types'
 
@@ -117,7 +117,7 @@ function behind(project: string, prev: string, env: string): boolean {
   const before = release(project, prev)
   const here = release(project, env)
   return !!before && before.status === 'running' && live(project, prev)?.status === 'running' &&
-    !!before.tag && before.tag !== 'latest' && (!here || releaseRef(here) !== releaseRef(before))
+    !mutableTag(before.tag) && (!here || releaseRef(here) !== releaseRef(before))
 }
 
 function cellClass(project: string, env: string): string {
@@ -128,7 +128,7 @@ function cellClass(project: string, env: string): string {
 
 // Un déploiement qui se termine change la matrice : relecture
 const finishedDeploys = computed(() =>
-  allTasks.value.filter(t => t.kind === 'deploy' && (t.status === 'SUCCESS' || t.status === 'FAILED')).length)
+  allTasks.value.filter(t => t.kind === 'deploy' && taskDone(t)).length)
 watch(finishedDeploys, () => load())
 
 const now = ref(new Date())

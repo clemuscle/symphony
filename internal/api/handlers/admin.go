@@ -27,12 +27,23 @@ func ListStacks(d *app.Deps) http.HandlerFunc {
 func ListProviders(d *app.Deps) http.HandlerFunc {
 	providers := d.Providers
 	return func(w http.ResponseWriter, r *http.Request) {
-		list := map[string][]string{}
+		list := map[string][]providerInfo{}
 		for _, kind := range provider.Kinds {
-			list[kind] = providers.List(kind)
+			list[kind] = []providerInfo{}
+		}
+		for _, e := range providers.Entries() {
+			list[e.Kind] = append(list[e.Kind], providerInfo{ID: e.ID, Type: e.Type, Platform: e.Platform, Default: e.Default})
 		}
 		respond(w, http.StatusOK, list)
 	}
+}
+
+// providerInfo : un provider en place, pour l'interface
+type providerInfo struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Platform string `json:"platform,omitempty"` // forge d'un SCM, d'un CI ou d'un registry
+	Default  bool   `json:"default"`
 }
 
 // ListIdentityGroups : groupes de l'annuaire du provider identity par défaut
@@ -73,10 +84,14 @@ func ForceSync(d *app.Deps) http.HandlerFunc {
 	syncer, discovery, stacks, db := d.Syncer, d.Discovery, d.Stacks, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		audit(db, r, "force_sync", "catalogue+stacks+discovery", nil)
-		go syncer.ForceSync()
-		go stacks.Reload()
+		// Fiches et stacks relues avant de répondre : l'interface relit
+		// ensuite des listes à jour. La découverte (plus longue) suit seule.
 		discovery.Wake()
-		respond(w, http.StatusOK, map[string]string{"status": "sync déclenché"})
+		var wg sync.WaitGroup
+		wg.Go(syncer.ForceSync)
+		wg.Go(stacks.Reload)
+		wg.Wait()
+		respond(w, http.StatusOK, map[string]string{"status": "catalogue et stacks relus ; découverte lancée"})
 	}
 }
 

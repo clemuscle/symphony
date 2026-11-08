@@ -1,4 +1,5 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
+:root { --header-h: 56px; --banner-h: 32px; } /* en-tête (App.vue) et bandeau du mode visite */
 body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f0f2f5; color: #1a1a1a; }
 
 /* Badges et pastilles d'état, partagés par les cartes et le panneau des projets */
@@ -58,4 +59,4 @@ body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #
 .status-badge.off { background: #f4f4f4; color: #888; }
 
 /* Mode visite : le bandeau s'ajoute à l'en-tête, le panneau des projets descend d'autant */
-.layout.visit aside.panel { top: 88px; height: calc(100vh - 88px); }
+.layout.visit aside.panel { top: calc(var(--header-h) + var(--banner-h)); height: calc(100vh - var(--header-h) - var(--banner-h)); }

@@ -235,10 +235,41 @@ type projectView struct {
 	Environments []environments.Environment `json:"environments"`
 	// Deleting : une suppression est en cours
 	Deleting bool `json:"deleting,omitempty"`
+	// Platform : la forge du repo (gitlab, github) ; Links : ses pages
+	Platform string       `json:"platform"`
+	Links    projectLinks `json:"links"`
+}
+
+// projectLinks : les pages du projet dans sa forge
+type projectLinks struct {
+	Repo      string `json:"repo"`
+	Pipelines string `json:"pipelines,omitempty"`
+	Fiche     string `json:"fiche,omitempty"` // la fiche, à modifier dans le repo
+}
+
+// view : le projet p tel que le voit l'interface
+func view(d *app.Deps, p database.Project, envs environments.List, deleting bool) projectView {
+	v := projectView{Project: p, Environments: projectEnvironments(envs, d.Stacks, &p), Deleting: deleting}
+	if svc, ok := d.Store.Get(p.Name); ok {
+		v.Service = &svc
+	}
+	// URL web du repo : la fiche la donne, sinon on la déduit de l'URL de clone
+	v.Links.Repo = strings.TrimSuffix(p.RepoURL, ".git")
+	if v.Service != nil && v.Service.Spec.Repo != "" {
+		v.Links.Repo = v.Service.Spec.Repo
+	}
+	if scm, err := d.Providers.SCM(p.SCMProvider); err == nil {
+		v.Platform = scm.Platform()
+		v.Links.Fiche = scm.FileURL(v.Links.Repo, p.Branch, d.Syncer.File())
+	}
+	if ci, err := d.Providers.CI(p.CIProvider); err == nil {
+		v.Links.Pipelines = ci.PipelinesURL(v.Links.Repo)
+	}
+	return v
 }
 
 func ListProjects(d *app.Deps) http.HandlerFunc {
-	db, store, stacks := d.DB, d.Store, d.Stacks
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		envs := d.Live.Get().Environments
 		projects, err := db.ListProjects()
@@ -260,10 +291,7 @@ func ListProjects(d *app.Deps) http.HandlerFunc {
 		}
 		views := make([]projectView, len(projects))
 		for i, p := range projects {
-			views[i] = projectView{Project: p, Environments: projectEnvironments(envs, stacks, &p), Deleting: deleting[p.Name]}
-			if svc, ok := store.Get(p.Name); ok {
-				views[i].Service = &svc
-			}
+			views[i] = view(d, p, envs, deleting[p.Name])
 		}
 		respond(w, http.StatusOK, views)
 	}

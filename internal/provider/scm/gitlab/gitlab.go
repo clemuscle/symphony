@@ -53,6 +53,10 @@ func New(id, baseURL, token string) *Provider {
 
 func (p *Provider) ID() string { return p.id }
 
+func (p *Provider) FileURL(repoWebURL, branch, path string) string {
+	return fmt.Sprintf("%s/-/blob/%s/%s", strings.TrimSuffix(repoWebURL, "/"), branch, path)
+}
+
 func (p *Provider) Platform() string { return provider.PlatformGitLab }
 
 // WithNamespace : groupe par défaut des repos créés (config.namespace)

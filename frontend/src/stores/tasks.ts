@@ -1,3 +1,4 @@
+import { taskActive } from '../lib/tasks'
 import { reactive, computed } from 'vue'
 import { api, visitMode } from '../api'
 import type { Task } from '../types'
@@ -50,7 +51,7 @@ export const allTasks = computed(() =>
   Object.values(taskStore.byId).sort((a, b) => b.id - a.id))
 
 export const activeTasks = computed(() =>
-  allTasks.value.filter(t => t.status === 'PENDING' || t.status === 'RUNNING'))
+  allTasks.value.filter(taskActive))
 
 // Tâche non terminée sur une ressource (projet, service), sinon undefined
 export function activeTaskFor(resource: string, kind?: string): Task | undefined {

@@ -614,13 +614,13 @@ paths:
   /api/v1/providers:
     get:
       tags: [Plateforme]
-      summary: Providers configurés, par type
+      summary: Providers configurés, par section (scm, ci, runtime…)
       operationId: getProviders
       x-symphony-role: viewer
       responses:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "200": { description: OK, content: { application/json: { schema: { type: object, additionalProperties: { type: array, items: { type: string } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, additionalProperties: { type: array, items: { $ref: "#/components/schemas/ProviderInfo" } } } } } }
   /api/v1/identity/groups:
     get:
       tags: [Plateforme]
@@ -836,6 +836,20 @@ components:
         deleting: { type: boolean }
         service: { oneOf: [{ $ref: "#/components/schemas/Service" }, { type: "null" }] }
         environments: { type: array, items: { $ref: "#/components/schemas/Environment" } }
+        platform: { type: string, description: "Forge du repo (gitlab, github)" }
+        links:
+          type: object
+          properties:
+            repo: { type: string, description: Page web du repo }
+            pipelines: { type: string, description: Pipelines du repo }
+            fiche: { type: string, description: La fiche catalogue dans le repo }
+    ProviderInfo:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string, description: "Type de la configuration (gitlab, argocd, docker…)" }
+        platform: { type: string, description: "Forge d'un SCM, d'un CI ou d'un registry" }
+        default: { type: boolean }
     CreateProjectRequest:
       type: object
       required: [name, stack]

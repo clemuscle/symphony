@@ -16,8 +16,8 @@
     <section>
       <h4>Code et CI</h4>
       <div class="btn-row">
-        <a :href="repoWebURL(project)" target="_blank" class="btn-ghost"><AppIcon :name="repoPlatform" /> Repo <AppIcon name="external" :size="13" /></a>
-        <a v-if="pipelinesURL(project)" :href="pipelinesURL(project)" target="_blank" class="btn-ghost"><AppIcon name="ci" /> Pipelines <AppIcon name="external" :size="13" /></a>
+        <a :href="project.links.repo" target="_blank" class="btn-ghost"><AppIcon :name="project.platform" /> Repo <AppIcon name="external" :size="13" /></a>
+        <a v-if="project.links.pipelines" :href="project.links.pipelines" target="_blank" class="btn-ghost"><AppIcon name="ci" /> Pipelines <AppIcon name="external" :size="13" /></a>
         <!-- Avec une fiche, la relance passe par ses actions Day-2 -->
         <button class="btn-ghost" v-if="allowed && !svc" @click="triggerPipeline"><AppIcon name="run" /> Relancer la pipeline</button>
       </div>
@@ -40,7 +40,7 @@
       <h4>Environnements</h4>
       <div class="env-item" v-for="(e, i) in project.environments" :key="e.name">
         <div class="deploy-head">
-          <span><strong>{{ e.name }}</strong> <span class="muted">· <AppIcon :name="runtimeKind(e.runtime)" :size="13" /> {{ runtimeLabel(e.runtime) }}</span>
+          <span><strong>{{ e.name }}</strong> <span class="muted">· <AppIcon :name="runtimeKindOf(e.runtime)" :size="13" /> {{ runtimeLabelOf(e.runtime) }}</span>
             <span class="lock" v-if="e.protected" title="Protégé : promotion seulement"><AppIcon name="lock" :size="13" /></span>
             <span class="lock" v-if="e.approval === 'lead'" title="Accord d'un lead de l'équipe pour un developer"><AppIcon name="approval" :size="13" /></span></span>
           <span class="muted" v-if="byEnv(e.name)">
@@ -80,7 +80,7 @@
       <h4>Déploiements</h4>
       <div class="deploy-item" v-for="d in deployments" :key="d.provider + d.id">
         <div class="deploy-head">
-          <span><span :class="['dot', dotLevel(d.status)]"></span> <AppIcon :name="runtimeKind(d.provider)" :size="13" /> {{ runtimeLabel(d.provider) }}</span>
+          <span><span :class="['dot', dotLevel(d.status)]"></span> <AppIcon :name="runtimeKindOf(d.provider)" :size="13" /> {{ runtimeLabelOf(d.provider) }}</span>
           <span class="muted">{{ d.status }}<template v-if="d.sync"> · {{ d.sync }} / {{ d.health }}</template></span>
         </div>
         <a v-if="d.url" :href="d.url" target="_blank" class="deploy-url">{{ d.url }} ↗</a>
@@ -156,7 +156,7 @@
         Les métadonnées (équipe, tier, SLO, liens, actions) viennent de
         <code>catalog-info.yaml</code> dans le repo : l'équipe les modifie par un commit.
       </p>
-      <a :href="ficheURL(project)" target="_blank" class="btn-ghost block"><AppIcon name="edit" /> Modifier catalog-info.yaml <AppIcon name="external" :size="13" /></a>
+      <a v-if="project.links.fiche" :href="project.links.fiche" target="_blank" class="btn-ghost block"><AppIcon name="edit" /> Modifier catalog-info.yaml <AppIcon name="external" :size="13" /></a>
     </section>
 
     <section v-if="can('admin')">
@@ -174,10 +174,12 @@
 </template>
 
 <script setup lang="ts">
+import { taskDone } from '../lib/tasks'
 import { dotLevel, pipelineDone, pipelineLevel } from '../lib/status'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
-import { ficheURL, lifecycle, lifecycleLabel, pipelinesURL, repoWebURL, runtimeKind, runtimeLabel, tier } from '../lib/projects'
+import { lifecycle, lifecycleLabel, tier } from '../lib/projects'
+import { runtimeKindOf, runtimeLabelOf } from '../stores/providers'
 import AppIcon from './AppIcon.vue'
 import { formatValue } from '../lib/parameters'
 import { can, canApprove, canOperate } from '../stores/session'
@@ -193,13 +195,11 @@ const props = defineProps<{ project: Project; deployments: Deployment[] }>()
 const emit = defineEmits<{ close: [] }>()
 
 const svc = computed(() => props.project.service)
-// Logo de la forge du repo (GitLab, GitHub)
-const repoPlatform = computed(() => (repoWebURL(props.project).includes('github') ? 'github' : 'gitlab'))
 const allowed = computed(() => canOperate(props.project.team))
 const deleting = computed(() => !!props.project.deleting || !!activeTaskFor(props.project.name, 'delete_project'))
 // Repo et Pipelines ont déjà leurs boutons
 const extraLinks = computed(() =>
-  (svc.value?.spec.links ?? []).filter(l => !['Repository', 'Pipelines'].includes(l.title)))
+  (svc.value?.spec.links ?? []).filter(l => l.url !== props.project.links.repo && l.url !== props.project.links.pipelines))
 
 // Environnements : le déploiement de chacun, et la promotion depuis le précédent
 const byEnv = (env: string) => props.deployments.find(d => d.environment === env)
@@ -232,7 +232,7 @@ async function loadReleases() {
   } catch { releases.value = [] }
 }
 const finishedDeploys = computed(() => allTasks.value.filter(t =>
-  t.kind === 'deploy' && t.resource === props.project.name && (t.status === 'SUCCESS' || t.status === 'FAILED')).length)
+  t.kind === 'deploy' && t.resource === props.project.name && taskDone(t)).length)
 watch([() => props.project.name, finishedDeploys], loadReleases, { immediate: true })
 
 // Santé de chaque environnement (métriques du runtime), relue toutes les 30 s
@@ -291,7 +291,7 @@ async function deleteProject() {
 </script>
 
 <style scoped>
-.panel { position: fixed; right: 0; top: 56px; width: 420px; max-width: 100vw; height: calc(100vh - 56px); background: white; border-left: 1px solid #e2e2e2; padding: 24px; overflow-y: auto; box-shadow: -8px 0 24px #0001; z-index: 50; }
+.panel { position: fixed; right: 0; top: var(--header-h); width: 420px; max-width: 100vw; height: calc(100vh - var(--header-h)); background: white; border-left: 1px solid #e2e2e2; padding: 24px; overflow-y: auto; box-shadow: -8px 0 24px #0001; z-index: 50; }
 .panel-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
 .panel-header h3 { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
 .panel-badges { display: flex; gap: 6px; }

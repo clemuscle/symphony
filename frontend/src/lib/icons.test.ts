@@ -15,11 +15,11 @@ describe('icon', () => {
 })
 
 describe('runtimeKind', () => {
-  it("devine la technologie d'après l'id", () => {
-    expect(runtimeKind('argocd-k3s')).toBe('kubernetes')
-    expect(runtimeKind('docker-local')).toBe('docker')
+  it("donne la technologie d'un type de runtime", () => {
+    expect(runtimeKind('argocd')).toBe('kubernetes')
+    expect(runtimeKind('docker')).toBe('docker')
     expect(runtimeKind('nomad')).toBe('')
-    expect(runtimeLabel('nomad')).toBe('nomad')
-    expect(runtimeLabel('docker')).toBe('Docker')
+    expect(runtimeLabel('nomad')).toBe('')
+    expect(runtimeLabel('argocd')).toBe('Kubernetes')
   })
 })

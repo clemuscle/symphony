@@ -24,6 +24,10 @@ func New(id, token, org string) *Provider {
 
 func (p *Provider) ID() string { return p.id }
 
+func (p *Provider) FileURL(repoWebURL, branch, path string) string {
+	return fmt.Sprintf("%s/blob/%s/%s", strings.TrimSuffix(repoWebURL, "/"), branch, path)
+}
+
 func (p *Provider) Platform() string { return provider.PlatformGitHub }
 
 // CreateRepo crée le repo dans l'organisation (Namespace, sinon org), ou

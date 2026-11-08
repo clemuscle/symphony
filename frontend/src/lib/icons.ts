@@ -54,17 +54,11 @@ export function icon(name: string | undefined, fallback = 'package'): IconSource
   return { picto: pictos[key] || pictos[fallback] || Package }
 }
 
-export const hasIcon = (name: string): boolean => name.toLowerCase() in brands || name.toLowerCase() in pictos
-
-// runtimeKind : la technologie d'un runtime, d'après son id (la page Projets
-// ne voit que les ids) : kubernetes pour Argo CD, docker
-export function runtimeKind(id: string | undefined): 'kubernetes' | 'docker' | '' {
-  const s = (id || '').toLowerCase()
-  if (/argo|k8s|k3s|kube/.test(s)) return 'kubernetes'
-  if (s.includes('docker')) return 'docker'
-  return ''
+// runtimeKind : la technologie d'un type de runtime (argocd : Kubernetes)
+export function runtimeKind(type: string | undefined): 'kubernetes' | 'docker' | '' {
+  return ({ argocd: 'kubernetes', docker: 'docker' } as const)[type as 'argocd' | 'docker'] ?? ''
 }
 
-export function runtimeLabel(id: string | undefined): string {
-  return ({ kubernetes: 'Kubernetes', docker: 'Docker', '': id || '' } as const)[runtimeKind(id)]
+export function runtimeLabel(type: string | undefined): string {
+  return ({ kubernetes: 'Kubernetes', docker: 'Docker', '': '' } as const)[runtimeKind(type)]
 }
