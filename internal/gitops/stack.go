@@ -58,7 +58,7 @@ type Stack struct {
 	// Files : fichiers du squelette créés sous condition
 	Files []FileRule `json:"files,omitempty"`
 	// Kubernetes : manifests fournis par la stack (chemins dans le repo créé)
-	Kubernetes *Kubernetes `json:"kubernetes,omitempty"`
+	Kubernetes *catalogue.Kubernetes `json:"kubernetes,omitempty"`
 	// Infra : l'infra du service (manifests d'opérateurs), appliquée avec lui
 	Infra *catalogue.Infra `json:"infra,omitempty"`
 	// Metrics : où le service expose ses métriques Prometheus
@@ -79,13 +79,6 @@ type FileRule struct {
 type MetricsRule struct {
 	Path string `yaml:"path" json:"path"`
 	When When   `yaml:"when,omitempty" json:"when,omitempty"`
-}
-
-// Kubernetes : chart Helm ou base Kustomize du service, dans son repo. Le
-// runtime argocd s'en sert à la place des manifests qu'il génère.
-type Kubernetes struct {
-	Helm      string `yaml:"helm,omitempty"      json:"helm,omitempty"`
-	Kustomize string `yaml:"kustomize,omitempty" json:"kustomize,omitempty"`
 }
 
 // stackDoc est le format de <dossier>/stack.yaml
@@ -115,12 +108,12 @@ type stackDoc struct {
 		CITemplates map[string]string `yaml:"ci_templates"`
 		// Runtime par environnement, à la place de celui de la configuration
 		// (ex. staging: argocd pour une API sur Kubernetes dès staging)
-		Environments map[string]string `yaml:"environments"`
-		Parameters   []Parameter       `yaml:"parameters"`
-		Files        []FileRule        `yaml:"files"`
-		Kubernetes   *Kubernetes       `yaml:"kubernetes"`
-		Infra        *catalogue.Infra  `yaml:"infra"`
-		Metrics      *MetricsRule      `yaml:"metrics"`
+		Environments map[string]string     `yaml:"environments"`
+		Parameters   []Parameter           `yaml:"parameters"`
+		Files        []FileRule            `yaml:"files"`
+		Kubernetes   *catalogue.Kubernetes `yaml:"kubernetes"`
+		Infra        *catalogue.Infra      `yaml:"infra"`
+		Metrics      *MetricsRule          `yaml:"metrics"`
 	} `yaml:"spec"`
 }
 

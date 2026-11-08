@@ -29,6 +29,7 @@ type Team struct {
 
 type ServiceSpec struct {
 	Type         string        `yaml:"type,omitempty"         json:"type"`
+	System       string        `yaml:"system,omitempty"       json:"system,omitempty"`
 	Language     string        `yaml:"language,omitempty"     json:"language"`
 	Version      string        `yaml:"version,omitempty"      json:"version"`
 	Repo         string        `yaml:"repo,omitempty"         json:"repo"`

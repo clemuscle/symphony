@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -426,9 +425,9 @@ func foundProject(content string, src DiscoverySource, repo provider.Repo) (Foun
 		return FoundProject{}, err
 	}
 	m := f.Service.Metadata
-	port := provider.DefaultPort
-	if p := m.Annotations[AnnotationPort]; p != "" {
-		port, _ = strconv.Atoi(p) // vérifié par ParseFiche
+	port, _ := Port(f.Service) // vérifié par ParseFiche
+	if port == 0 {
+		port = provider.DefaultPort
 	}
 	return FoundProject{
 		Name:        f.Name,

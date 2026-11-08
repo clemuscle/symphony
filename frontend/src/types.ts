@@ -56,6 +56,7 @@ export interface Service {
   }
   spec: {
     type: string
+    system?: string
     language: string
     version: string
     repo: string
