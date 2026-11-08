@@ -132,19 +132,21 @@ cluster ; on y utilise `argocd`.
 
 | Paquet | Rôle |
 |---|---|
-| `cmd/symphony` | Composition : bootstrap et source de config (`config.go`), secrets et résolution des références (`secrets.go`), construction des providers (`providers.go`), schéma des providers (`schema.go`), `symphony validate` (`validate.go`), assemblage (`main.go`) |
+| `cmd/symphony` | Composition : compilation d'une configuration en trois étapes, `declare` (définitions, annuaire des providers), `settle` (sections vérifiées contre l'annuaire), `build` (providers, secrets résolus) dans `compile.go` ; types de providers et leurs clés (`providers.go`, d'où dérivent schéma et référence) ; bootstrap et rechargement à chaud (`config.go`) ; secrets (`secrets.go`) ; `symphony validate` (`validate.go`, les mêmes étapes hors ligne) ; assemblage (`main.go`) |
+| `internal/app` | `Settings`, ce qu'une version de la configuration règle (politique, webhooks, environnements, notifications, secrets des applis, observabilité, découverte, stacks) ; `Live`, la version en place, remplacée d'un bloc ; `Deps`, ce que reçoivent l'API et les tâches |
 | `internal/config` | Types de `symphony.yaml` et décodage (`${VAR}` remplacées par l'environnement) ; `Status`, l'état de la configuration en place pour la page Administration |
-| `internal/provider` | Interfaces, `Registry` (providers par id, remplaçable d'un bloc), références `secret://` (`secretref.go`) et implémentations : `scm/gitlab`, `scm/github`, `ci/gitlabci`, `ci/githubactions`, `registry/gitlabregistry`, `registry/ghcr`, `runtime/docker`, `runtime/argocd`, `secrets/env`, `secrets/vault`, `identity/oidc`, `identity/keycloak`, `notifications/slack`, `notifications/teams` |
+| `internal/provider` | Interfaces et constantes communes (statuts, plateformes), `Registry` (une section par type de provider, remplaçable d'un bloc) et `Directory` (l'annuaire hors ligne des ids et types), client de chaque forge (`forge/`), références `secret://` (`secretref.go`) et implémentations : `scm/gitlab`, `scm/github`, `ci/gitlabci`, `ci/githubactions`, `registry/gitlabregistry`, `registry/ghcr`, `runtime/docker`, `runtime/argocd`, `secrets/env`, `secrets/vault`, `identity/oidc`, `identity/keycloak`, `notifications/slack`, `notifications/teams` |
 | `internal/gitops` | `Syncer` (fiche `catalog-info.yaml` de chaque projet, format dans `fiche.go`), `Discoverer` (services existants) et `StackLoader` (stacks du repo et catalogue officiel : format dans `stack.go`, paramètres et JSON Schema dans `parameters.go`) |
 | `stacks` | Catalogue officiel de stacks, embarqué (`go:embed`) |
 | `internal/catalogue` | Store en mémoire des fiches, dans le format interne (`catalogue.Service`) |
+| `internal/workflows` | Types de tâches et leurs étapes : créer, déployer, supprimer un projet, lancer une action ; notifications des équipes |
 | `internal/tasks` | Moteur de tâches : étapes enregistrées en base, attente de pipelines (webhook ou sondage) ou d'une approbation (`Decide`), reprise au démarrage, diffusion des changements (`Hub`, pour le SSE) |
 | `internal/notify` | Notifications des équipes : canaux de chaque équipe (section `notifications`), envois en arrière-plan |
-| `internal/webhook` | Réception des événements de pipeline GitLab (`/webhooks/gitlab`, secret partagé) |
+| `internal/webhook` | Réception des événements de pipeline (`/webhooks/<forge>`, secret partagé) ; ce qu'envoie chaque forge est décrit dans `internal/provider/forge` (`Hooks`) |
 | `internal/database` | PostgreSQL via `database/sql` : `projects`, `pipelines`, `deployments` (l'historique des versions par environnement), `tasks`, `audit_log` ; migrations embarquées |
 | `internal/api` | Routeur chi, handlers par domaine, `/healthz` |
 | `internal/metrics` | Métriques Prometheus sur `/metrics` ; `internal/provider/instrumented` enveloppe chaque provider pour mesurer ses appels et retient le dernier (page Administration) |
-| `internal/auth` | OIDC (connexion, retour, déconnexion), cookie de session signé, rôles, CSRF, CORS ; `Holder` remplacé d'un bloc au rechargement de la config |
+| `internal/auth` | OIDC (connexion, retour, déconnexion), cookie de session signé, rôles, CSRF, CORS ; politique lue dans les réglages en place (`app.Live`) |
 | `internal/web` | Front compilé embarqué (`go:embed`), avec repli sur `index.html` pour les routes Vue |
 | `frontend/` | Vue 3 + Vite : pages Projets (avec leur fiche, l'historique et le retour arrière), Catalogue (stacks et leur formulaire), Déploiements, Versions (matrice versions × environnements), Activité (avec les approbations), Administration (admin) |
 
@@ -160,7 +162,7 @@ L'API valide la demande, enregistre une **tâche** et répond `202` avec elle ; 
 ```
 PENDING ──► RUNNING ──► SUCCESS
                │   ▲
-               │   └── pipeline terminée (webhook GitLab, ou sondage du provider CI)
+               │   └── pipeline terminée (webhook de la forge, ou sondage du provider CI)
                ▼
             FAILED
 ```
@@ -567,7 +569,7 @@ un repo ne peut pas lancer les pipelines d'un autre avec le jeton de Symphony.
 
 Plus les métriques du runtime Go et du processus. Les routes sont étiquetées par leur motif
 (`/api/v1/projects/{name}`), jamais par le chemin, pour garder un nombre de séries borné.
-Les appels aux providers sont mesurés par des décorateurs posés dans `buildProviders` : les
+Les appels aux providers sont mesurés par des décorateurs posés à leur construction (`providerTypes`) : les
 implémentations n'en savent rien.
 
 ## Sécurité

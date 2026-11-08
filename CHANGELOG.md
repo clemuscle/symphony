@@ -3,6 +3,27 @@
 Les versions suivent [ROADMAP.md](ROADMAP.md). Chaque version publiée a son tag `vX.Y` et son
 image `ghcr.io/clemuscle/symphony:X.Y`.
 
+## Non publié
+
+### Modifié
+- Code démêlé, sans changement de comportement attendu hors correctifs : une
+  configuration est compilée par les mêmes étapes au démarrage, au rechargement et dans
+  `symphony validate` (qui n'invente plus de valeurs de secrets : un provider qui dépend
+  de la valeur d'un secret est signalé « non construit hors ligne ») ; réglages en place
+  remplacés d'un bloc ; étapes des tâches sorties de la couche HTTP (`internal/workflows`) ;
+  un client par forge partagé par son SCM, son CI et son registry ; webhooks entrants
+  décrits par forge ; styles et états partagés dans le front.
+- Le runtime Docker renvoie les statuts communs (`deploying`, `running`, `stopped`,
+  `error`) au lieu de l'état brut du conteneur (`exited`…).
+
+### Corrigé
+- `spec.system` d'une fiche fournie par une stack se perdait à la création du projet.
+- Une erreur de la base sur la santé d'un projet répondait 404 au lieu de 500.
+- Front : « Créer le projet » restait bloqué sans stack sélectionnée ; une API injoignable
+  au chargement laissait la page blanche.
+- Une seule tâche à la fois par ressource, garanti par le moteur (deux demandes
+  simultanées pouvaient passer).
+
 ## v0.16 — Exploiter ses services
 
 ### Ajouté
