@@ -1,0 +1,26 @@
+# Garde-fous déterministes et rapides : ils s'appliquent à l'humain ET à l'agent.
+# Tests, build et scans complets : en CI uniquement (just check dans lucid.yml).
+pre-commit:
+  parallel: true
+  commands:
+    secrets:
+      run: gitleaks protect --staged --no-banner --redact
+    ai-sync:
+      glob: ".ai/**"
+      run: node scripts/ai-sync.mjs --check
+    board:
+      glob: "board/*.json"
+      run: node scripts/board.mjs validate
+    vision:
+      glob: "docs/vision.md"
+      run: node scripts/vision.mjs check
+    quick:
+      run: just quick
+commit-msg:
+  commands:
+    conventional:
+      run: bash scripts/hooks/git-conventions.sh msg {1}
+pre-push:
+  commands:
+    branch:
+      run: bash scripts/hooks/git-conventions.sh branch

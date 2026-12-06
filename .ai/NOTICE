@@ -1,0 +1,6 @@
+Ce projet reprend des concepts et les schémas JSON de board/schema/ (modifiés) de :
+  agile-agents-socle — https://github.com/clemuscle/agile-agents-socle (auteur : clemuscle)
+Le README de ce projet indique la licence MIT ; aucun fichier LICENSE n'y figurait au moment de l'emprunt.
+
+Le skill .ai/skills/engineering/ s'inspire de la posture « lazy senior dev » et de son échelle de décision :
+  ponytail — https://github.com/DietrichGebert/ponytail (auteur : DietrichGebert), licence MIT. Principes reformulés, aucun fichier copié.

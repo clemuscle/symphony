@@ -1,3 +1,4 @@
+@AGENTS.md
 # CLAUDE.md
 
 Symphony est une Internal Developer Platform (backend Go, SPA Vue 3) au-dessus d'outils

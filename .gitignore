@@ -1,3 +1,16 @@
+# lucid:start (généré, ne pas éditer)
+.env
+.env.*
+*.tfstate*
+.terraform/
+node_modules/
+.worktrees/
+board/.lock/
+board/*.tmp
+board/board.html
+.loop-stop
+# lucid:end
+
 .env
 go1.22.5.linux-amd64.tar.gz
 *.tar.gz

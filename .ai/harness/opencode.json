@@ -1,0 +1,50 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "permission": {
+    "edit": "allow",
+    "bash": {
+      "*": "ask",
+      "node scripts/board.mjs*": "allow",
+      "node scripts/vision.mjs check*": "allow",
+      "node scripts/vision.mjs status*": "allow",
+      "*vision-approve*": "deny",
+      "*vision.mjs approve*": "deny",
+      "just *": "allow",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "git add*": "allow",
+      "git commit*": "allow",
+      "*--no-verify*": "deny",
+      "git push --force*": "deny",
+      "git push * main*": "deny",
+      "git push *:main*": "deny",
+      "terraform apply*": "deny",
+      "tofu apply*": "deny",
+      "kubectl delete*": "deny",
+      "bash scripts/ci.sh*": "allow",
+      "git fetch*": "allow",
+      "git push -u origin *": "allow",
+      "gh run list*": "allow",
+      "gh run view*": "allow",
+      "gh run watch*": "allow",
+      "gh run rerun*": "allow",
+      "gh pr create*": "allow",
+      "gh pr view*": "allow",
+      "gh pr checks*": "allow",
+      "gh pr edit*": "allow",
+      "gh pr comment*": "allow",
+      "glab ci *": "allow",
+      "glab mr create*": "allow",
+      "glab mr view*": "allow",
+      "glab mr update*": "allow",
+      "glab mr note*": "allow",
+      "gh pr merge*": "ask",
+      "glab mr merge*": "ask",
+      "git tag v*": "ask"
+    }
+  }
+}
