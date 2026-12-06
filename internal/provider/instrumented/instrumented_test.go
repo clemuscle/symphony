@@ -18,7 +18,7 @@ func (fakeSCM) GetFileContent(_, _, path string) (string, error) { return "conte
 
 // L'enveloppe transmet résultats et erreurs inchangés
 func TestSCM(t *testing.T) {
-	p := SCM(fakeSCM{})
+	p := Wrap(provider.KindSCM, fakeSCM{}).(provider.SCMProvider)
 	if p.ID() != "fake" || p.Platform() != "gitlab" {
 		t.Errorf("ID/Platform = %s/%s", p.ID(), p.Platform())
 	}
@@ -33,13 +33,14 @@ func TestSCM(t *testing.T) {
 // Le dernier appel de chaque provider est retenu ; une ressource introuvable
 // n'est pas une panne du provider
 func TestLast(t *testing.T) {
-	p := SCM(fakeSCM{})
+	p := Wrap(provider.KindSCM, fakeSCM{}).(provider.SCMProvider)
 	p.DeleteFile("r", "main", "a.yaml", "msg")
-	if c, ok := Last("scm", "fake"); !ok || c.Method != "DeleteFile" || c.Error != "" {
-		t.Errorf("dernier appel = %+v, %v", c, ok)
+	last := p.(interface{ Last() *LastCall }).Last
+	if c := last(); c == nil || c.Method != "DeleteFile" || c.Error != "" {
+		t.Errorf("dernier appel = %+v", c)
 	}
 	p.Check()
-	if c, _ := Last("scm", "fake"); c.Method != "Check" || c.Error != "jeton refusé" {
+	if c := last(); c.Method != "Check" || c.Error != "jeton refusé" {
 		t.Errorf("dernier appel = %+v", c)
 	}
 }

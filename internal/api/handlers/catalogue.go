@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,16 +9,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/catalogue"
-	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
-func ListServices(store *catalogue.Store) http.HandlerFunc {
+func ListServices(d *app.Deps) http.HandlerFunc {
+	store := d.Store
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		services := store.Search(
@@ -34,7 +33,8 @@ func ListServices(store *catalogue.Store) http.HandlerFunc {
 	}
 }
 
-func GetService(store *catalogue.Store) http.HandlerFunc {
+func GetService(d *app.Deps) http.HandlerFunc {
+	store := d.Store
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
 		svc, ok := store.Get(name)
@@ -46,9 +46,8 @@ func GetService(store *catalogue.Store) http.HandlerFunc {
 	}
 }
 
-var webhookClient = &http.Client{Timeout: 10 * time.Second}
-
-func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *database.DB, runner *tasks.Runner) http.HandlerFunc {
+func TriggerAction(d *app.Deps) http.HandlerFunc {
+	store, providers, db, runner := d.Store, d.Providers, d.DB, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
 		svcName := chi.URLParam(r, "name")
 		actionName := chi.URLParam(r, "action")
@@ -90,12 +89,9 @@ func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *dat
 
 		// Une action à la fois par service ; elle s'exécute en tâche (202)
 		resource := svcName
-		if busy(w, r, runner, resource) {
-			return
-		}
 		switch {
 		case action.WebhookURL != "":
-			submit(w, r, runner, db, KindActionWebhook, resource, actionParams{
+			submit(w, r, runner, db, workflows.KindActionWebhook, resource, workflows.ActionParams{
 				Service:    svcName,
 				Action:     actionName,
 				Inputs:     inputs,
@@ -110,12 +106,12 @@ func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *dat
 				return
 			}
 			repoPath := proj.RepoPath
-			ci, err := providers.CI(action.CIProvider)
+			ci, err := providers.Lookup(provider.KindCI, action.CIProvider)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "ci provider: "+err.Error())
 				return
 			}
-			scm, err := providers.SCM(proj.SCMProvider)
+			scm, err := providers.Lookup(provider.KindSCM, proj.SCMProvider)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "scm provider: "+err.Error())
 				return
@@ -125,24 +121,15 @@ func TriggerAction(store *catalogue.Store, providers *provider.Registry, db *dat
 				return
 			}
 
-			vars := make(map[string]string, len(inputs)+3)
-			for k, v := range inputs {
-				vars[k] = v
-			}
-			vars["SYMPHONY_SERVICE"] = svcName
-			vars["SYMPHONY_ACTION"] = actionName
-			if action.Pipeline != "" {
-				vars["SYMPHONY_PIPELINE"] = action.Pipeline
-			}
-			submit(w, r, runner, db, KindActionPipeline, resource, actionParams{
+			submit(w, r, runner, db, workflows.KindActionPipeline, resource, workflows.ActionParams{
 				Service:    svcName,
 				Action:     actionName,
 				Inputs:     inputs,
-				CIProvider: ci.ID(),
+				CIProvider: ci.ID,
 				Repo:       repoPath,
 				Ref:        proj.Branch,
-				Vars:       vars,
-			}, map[string]any{"action": actionName, "mode": "pipeline", "ci_provider": ci.ID(), "repo": repoPath, "inputs": inputs})
+				Pipeline:   action.Pipeline,
+			}, map[string]any{"action": actionName, "mode": "pipeline", "ci_provider": ci.ID, "repo": repoPath, "inputs": inputs})
 
 		default:
 			respondError(w, http.StatusBadRequest, "action non configurée : définir webhook_url ou ci_provider")
@@ -199,22 +186,4 @@ func resolveInputs(declared []catalogue.Input, raw map[string]any) (map[string]s
 		out[in.ID] = val
 	}
 	return out, nil
-}
-
-// callWebhook envoie le payload en POST et renvoie le code HTTP ; erreur si >= 400
-func callWebhook(url string, payload map[string]any) (int, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return 0, err
-	}
-	resp, err := webhookClient.Post(url, "application/json", bytes.NewReader(body))
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return resp.StatusCode, fmt.Errorf("status %d — %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	return resp.StatusCode, nil
 }

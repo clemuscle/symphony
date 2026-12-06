@@ -6,15 +6,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/clemuscle/symphony/internal/auth"
-	"github.com/clemuscle/symphony/internal/config"
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/clemuscle/symphony/internal/provider/instrumented"
 )
 
-func ListStacks(stacks *gitops.StackLoader) http.HandlerFunc {
+func ListStacks(d *app.Deps) http.HandlerFunc {
+	stacks := d.Stacks
 	return func(w http.ResponseWriter, r *http.Request) {
 		list := stacks.GetStacks()
 		if list == nil {
@@ -24,17 +24,26 @@ func ListStacks(stacks *gitops.StackLoader) http.HandlerFunc {
 	}
 }
 
-func ListProviders(providers *provider.Registry) http.HandlerFunc {
+func ListProviders(d *app.Deps) http.HandlerFunc {
+	providers := d.Providers
 	return func(w http.ResponseWriter, r *http.Request) {
-		respond(w, http.StatusOK, map[string]any{
-			"scm":      providers.ListSCM(),
-			"ci":       providers.ListCI(),
-			"registry": providers.ListRegistries(),
-			"runtime":  providers.ListRuntimes(),
-			"secrets":  providers.ListSecrets(),
-			"identity": providers.ListIdentity(),
-		})
+		list := map[string][]providerInfo{}
+		for _, kind := range provider.Kinds {
+			list[kind] = []providerInfo{}
+		}
+		for _, e := range providers.Entries() {
+			list[e.Kind] = append(list[e.Kind], providerInfo{ID: e.ID, Type: e.Type, Platform: e.Platform, Default: e.Default})
+		}
+		respond(w, http.StatusOK, list)
 	}
+}
+
+// providerInfo : un provider en place, pour l'interface
+type providerInfo struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Platform string `json:"platform,omitempty"` // forge d'un SCM, d'un CI ou d'un registry
+	Default  bool   `json:"default"`
 }
 
 // ListIdentityGroups : groupes de l'annuaire du provider identity par défaut
@@ -42,7 +51,8 @@ func ListProviders(providers *provider.Registry) http.HandlerFunc {
 // provider n'a pas d'annuaire, ou s'il n'y a pas de provider identity.
 // Les groupes qui donnent un rôle (auth.roles) ne sont pas des équipes : ils
 // sont retirés.
-func ListIdentityGroups(providers *provider.Registry, security *auth.Holder) http.HandlerFunc {
+func ListIdentityGroups(d *app.Deps) http.HandlerFunc {
+	providers, security := d.Providers, d.Security
 	return func(w http.ResponseWriter, r *http.Request) {
 		idp, err := providers.Identity(r.URL.Query().Get("provider"))
 		if err != nil {
@@ -70,17 +80,23 @@ func ListIdentityGroups(providers *provider.Registry, security *auth.Holder) htt
 
 // ForceSync recharge le catalogue et les stacks depuis Git, et relance la
 // découverte des services existants
-func ForceSync(syncer *gitops.Syncer, discovery *gitops.Discoverer, stacks *gitops.StackLoader, db *database.DB) http.HandlerFunc {
+func ForceSync(d *app.Deps) http.HandlerFunc {
+	syncer, discovery, stacks, db := d.Syncer, d.Discovery, d.Stacks, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		audit(db, r, "force_sync", "catalogue+stacks+discovery", nil)
-		go syncer.ForceSync()
-		go stacks.Reload()
+		// Fiches et stacks relues avant de répondre : l'interface relit
+		// ensuite des listes à jour. La découverte (plus longue) suit seule.
 		discovery.Wake()
-		respond(w, http.StatusOK, map[string]string{"status": "sync déclenché"})
+		var wg sync.WaitGroup
+		wg.Go(syncer.ForceSync)
+		wg.Go(stacks.Reload)
+		wg.Wait()
+		respond(w, http.StatusOK, map[string]string{"status": "catalogue et stacks relus ; découverte lancée"})
 	}
 }
 
-func ListAudit(db *database.DB) http.HandlerFunc {
+func ListAudit(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries, err := db.ListAudit(50)
 		if err != nil {
@@ -98,15 +114,16 @@ func ListAudit(db *database.DB) http.HandlerFunc {
 // configuration en place et dernier refus, providers et leur dernier appel,
 // stacks chargées et refusées, fiches catalogue en erreur, dernier scan de la
 // découverte
-func AdminStatus(providers *provider.Registry, configStatus func() config.Status, stacks *gitops.StackLoader, syncer *gitops.Syncer, discovery *gitops.Discoverer) http.HandlerFunc {
+func AdminStatus(d *app.Deps) http.HandlerFunc {
+	providers, configStatus, stacks, syncer, discovery := d.Providers, d.ConfigStatus, d.Stacks, d.Syncer, d.Discovery
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := configStatus()
 		entries := providers.Entries()
 		list := make([]providerStatus, 0, len(entries))
 		for _, e := range entries {
-			ps := providerStatus{Kind: e.Kind, ID: e.ID, Type: cfg.Types[e.Kind+"/"+e.ID], Default: e.Default}
-			if c, ok := instrumented.Last(e.Kind, e.ID); ok {
-				ps.LastCall = &c
+			ps := providerStatus{Kind: e.Kind, ID: e.ID, Type: e.Type, Default: e.Default}
+			if probed, ok := e.Provider.(interface{ Last() *instrumented.LastCall }); ok {
+				ps.LastCall = probed.Last()
 			}
 			list = append(list, ps)
 		}
@@ -153,7 +170,8 @@ var checkTimeout = 20 * time.Second
 
 // CheckProviders vérifie chaque provider en place, en parallèle : il répond
 // et accepte ses identifiants. Rien n'est modifié chez les providers.
-func CheckProviders(providers *provider.Registry) http.HandlerFunc {
+func CheckProviders(d *app.Deps) http.HandlerFunc {
+	providers := d.Providers
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries := providers.Entries()
 		results := make([]providerCheck, len(entries))
@@ -179,7 +197,7 @@ func check(e provider.Entry) providerCheck {
 	done := make(chan outcome, 1)
 	start := time.Now()
 	go func() {
-		detail, err := e.Check()
+		detail, err := e.Provider.Check()
 		done <- outcome{detail, err}
 	}()
 	select {

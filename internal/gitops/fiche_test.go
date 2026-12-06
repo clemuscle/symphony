@@ -81,9 +81,10 @@ func TestParseBackstageFiche(t *testing.T) {
 	}
 
 	// Le catalogue lui donne le nom du projet
-	svc, err := ParseService("payments-v2", backstageFiche)
+	f, err = ParseFiche(backstageFiche, "payments-v2")
+	svc := f.Service
 	if err != nil || svc.Metadata.Name != "payments-v2" {
-		t.Errorf("ParseService : %v, %q", err, svc.Metadata.Name)
+		t.Errorf("ParseFiche : %v, %q", err, svc.Metadata.Name)
 	}
 }
 
@@ -156,7 +157,8 @@ func TestRenderFicheRoundTrip(t *testing.T) {
 		!strings.Contains(out, "resource:postgres-identity") || !strings.Contains(out, "url:http://gitlab/apps/auth/") {
 		t.Errorf("fiche écrite :\n%s", out)
 	}
-	back, err := ParseService("auth", out)
+	backFiche, err := ParseFiche(out, "auth")
+	back := backFiche.Service
 	if err != nil {
 		t.Fatal(err)
 	}

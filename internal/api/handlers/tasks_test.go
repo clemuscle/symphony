@@ -10,13 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/tasks"
 )
 
 func TestTaskEvents(t *testing.T) {
-	hub := tasks.NewHub()
-	srv := httptest.NewServer(TaskEvents(hub))
+	runner := tasks.NewRunner(nil, nil) // pas démarré : seul son Hub sert
+	hub := runner.Hub()
+	srv := httptest.NewServer(TaskEvents(&app.Deps{Runner: runner}))
 	defer srv.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

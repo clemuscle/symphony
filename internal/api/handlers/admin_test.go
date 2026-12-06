@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/config"
 	"github.com/clemuscle/symphony/internal/gitops"
@@ -37,7 +38,7 @@ func TestCheckProviders(t *testing.T) {
 	r.RegisterRuntime(stuckRuntime{fake.NewRuntime("lent", false)}, true)
 
 	rec := httptest.NewRecorder()
-	CheckProviders(r)(rec, httptest.NewRequest("GET", "/api/v1/admin/providers/check", nil))
+	CheckProviders(&app.Deps{Providers: r})(rec, httptest.NewRequest("GET", "/api/v1/admin/providers/check", nil))
 	var got []providerCheck
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
@@ -60,19 +61,19 @@ func TestCheckProviders(t *testing.T) {
 func TestAdminStatus(t *testing.T) {
 	forge := fake.NewForge(nil)
 	r := provider.NewRegistry()
-	r.RegisterSCM(instrumented.SCM(forge.SCM()), true)
+	r.Register(provider.Info{Kind: provider.KindSCM, Type: "gitlab"}, instrumented.Wrap(provider.KindSCM, forge.SCM()), true)
 	scm, _ := r.SCM("")
 	scm.GetFileContent("platform/stacks", "main", "absent") // dernier appel : introuvable, pas une panne
 
 	stacks := gitops.NewStackLoader(r, nil, gitops.StackSource{Repo: "platform/stacks", Branch: "main", Path: "stacks", Official: []string{"*"}})
 	syncer := gitops.NewSyncer(r, catalogue.NewStore(), func() ([]gitops.ProjectRef, error) { return nil, nil }, "")
 	status := func() config.Status {
-		return config.Status{Source: "platform/config:symphony.yaml (branche main)", Revision: "abc",
-			Types: map[string]string{"scm/gitlab": "gitlab"}}
+		return config.Status{Source: "platform/config:symphony.yaml (branche main)", Revision: "abc"}
 	}
 
 	rec := httptest.NewRecorder()
-	AdminStatus(r, status, stacks, syncer, nil)(rec, httptest.NewRequest("GET", "/api/v1/admin/status", nil))
+	AdminStatus(&app.Deps{Providers: r, ConfigStatus: status, Stacks: stacks, Syncer: syncer,
+		Discovery: gitops.NewDiscoverer(r, nil, syncer.File, func() {})})(rec, httptest.NewRequest("GET", "/api/v1/admin/status", nil))
 	var got struct {
 		Config    config.Status    `json:"config"`
 		Providers []providerStatus `json:"providers"`

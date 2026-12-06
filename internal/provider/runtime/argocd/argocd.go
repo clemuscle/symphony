@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,18 +52,19 @@ const (
 	managedLabel   = "app.kubernetes.io/managed-by"
 	managedValue   = "symphony"
 	stoppedLabel   = "symphony/stopped"
-	projectLabel   = "symphony/project"                       // projet déployé
-	envLabel       = "symphony/environment"                   // environnement (vide : sans)
+	projectLabel   = provider.KubeProjectLabel
+	envLabel       = provider.KubeEnvLabel
 	resourcesFinal = "resources-finalizer.argocd.argoproj.io" // supprimer l'Application supprime ses ressources
 	// imageAnnotation : l'image du service (image:tag), déployée par Symphony
 	imageAnnotation = "symphony/image"
 )
 
 type Provider struct {
-	id     string
-	scm    provider.SCMProvider // écrit dans le repo de déploiement
-	cfg    Config
-	client *http.Client
+	ingressPort int // port public de l'Ingress (cfg.IngressPort, défaut 80)
+	id          string
+	scm         provider.SCMProvider // écrit dans le repo de déploiement
+	cfg         Config
+	client      *http.Client
 }
 
 // New crée le runtime. scm est le provider du même jeu de configuration que
@@ -72,7 +74,15 @@ func New(id string, scm provider.SCMProvider, cfg Config) (*Provider, error) {
 		return nil, fmt.Errorf("url, repo et repo_url requis")
 	}
 	if cfg.Branch == "" {
-		cfg.Branch = "main"
+		cfg.Branch = provider.DefaultBranch
+	}
+	ingressPort := 80
+	if cfg.IngressPort != "" {
+		n, err := strconv.Atoi(cfg.IngressPort)
+		if err != nil || n < 1 || n > 65535 {
+			return nil, fmt.Errorf("ingress_port %q invalide", cfg.IngressPort)
+		}
+		ingressPort = n
 	}
 	cfg.Path = strings.Trim(cfg.Path, "/")
 	if cfg.Project == "" {
@@ -90,10 +100,11 @@ func New(id string, scm provider.SCMProvider, cfg Config) (*Provider, error) {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
 	return &Provider{
-		id:     id,
-		scm:    scm,
-		cfg:    cfg,
-		client: &http.Client{Timeout: 30 * time.Second, Transport: transport},
+		id:          id,
+		scm:         scm,
+		cfg:         cfg,
+		ingressPort: ingressPort,
+		client:      &http.Client{Timeout: 30 * time.Second, Transport: transport},
 	}, nil
 }
 
@@ -103,6 +114,7 @@ func (p *Provider) Type() string { return "argocd" }
 // SecretRefs : oui si un ClusterSecretStore est configuré. Les secrets ne vont
 // jamais dans Git : une ExternalSecret les fait lire dans le cluster.
 func (p *Provider) SecretRefs() bool { return p.cfg.SecretStore != "" }
+func (p *Provider) Kubernetes() bool { return true }
 
 // secretEnv : références des secrets → entrées de l'ExternalSecret. Le coffre
 // du ClusterSecretStore est celui du provider SecretStoreProvider.
@@ -129,7 +141,7 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 	image, tag := provider.SplitImage(req.Image, req.Tag)
 	port := req.Port
 	if port == 0 {
-		port = 8080
+		port = provider.DefaultPort
 	}
 	svc := service{
 		Name:         req.Name,
@@ -138,10 +150,11 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		Port:         port,
 		Env:          sortedEnv(req.EnvVars),
 		IngressClass: p.cfg.IngressClass,
+		Project:      req.Project,
+		Environment:  req.Environment,
+		MetricsPath:  req.MetricsPath,
 	}
-	if p.cfg.IngressDomain != "" {
-		svc.IngressHost = req.Name + "." + p.cfg.IngressDomain
-	}
+	svc.IngressHost = p.ingressHost(req.Name)
 	if len(req.SecretEnv) > 0 {
 		if p.cfg.SecretStore == "" {
 			return nil, fmt.Errorf("secrets des applications : pas de secret_store (External Secrets) configuré pour %s", p.id)
@@ -166,8 +179,8 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 	if err := p.prune(req.Name, files); err != nil {
 		return nil, err
 	}
-	meta := appMeta{project: req.Project, environment: req.Environment, image: image + ":" + tag,
-		helm: req.Manifests != nil && req.Manifests.Kind == "helm", infra: infraKinds(req.Infra)}
+	meta := appMeta{project: req.Project, environment: req.Environment, image: provider.ImageRef(image, tag),
+		helm: req.Manifests != nil && req.Manifests.Kind == provider.ManifestsHelm, infra: infraKinds(req.Infra)}
 	if meta.project == "" {
 		meta.project = req.Name
 	}
@@ -431,21 +444,9 @@ func (p *Provider) refresh(name string) {
 }
 
 func (p *Provider) Status(id string) (*provider.Deployment, error) {
-	data, status, err := p.argo("GET", "/api/v1/applications/"+url.PathEscape(id), nil)
+	app, err := p.getApp(id)
 	if err != nil {
 		return nil, err
-	}
-	// Argo CD répond 403 plutôt que 404 quand l'Application n'existe pas
-	// (pour ne pas révéler ce que le compte ne peut pas voir)
-	if status == http.StatusNotFound || status == http.StatusForbidden {
-		return nil, fmt.Errorf("application %s: %w", id, provider.ErrNotFound)
-	}
-	if status != http.StatusOK {
-		return nil, apiError("état de l'Application", status, data)
-	}
-	var app application
-	if err := json.Unmarshal(data, &app); err != nil {
-		return nil, fmt.Errorf("argocd: réponse illisible: %w", err)
 	}
 	d := p.deployment(app)
 	return &d, nil
@@ -534,12 +535,17 @@ func (p *Provider) deploymentName(id string) string {
 	return id
 }
 
-// getApp lit une Application
+// getApp lit une Application ; ErrNotFound si elle n'existe pas
 func (p *Provider) getApp(id string) (application, error) {
 	var app application
 	data, status, err := p.argo("GET", "/api/v1/applications/"+url.PathEscape(id), nil)
 	if err != nil {
 		return app, err
+	}
+	// Argo CD répond 403 plutôt que 404 quand l'Application n'existe pas
+	// (pour ne pas révéler ce que le compte ne peut pas voir)
+	if status == http.StatusNotFound || status == http.StatusForbidden {
+		return app, fmt.Errorf("application %s : %w", id, provider.ErrNotFound)
 	}
 	if status != http.StatusOK {
 		return app, apiError("état de l'Application", status, data)
@@ -576,31 +582,38 @@ func (p *Provider) deployment(app application) provider.Deployment {
 	if d.Image = app.Metadata.Annotations[imageAnnotation]; d.Image == "" && len(st.Summary.Images) > 0 {
 		d.Image = st.Summary.Images[0]
 	}
-	if p.cfg.IngressDomain != "" {
-		host := app.Metadata.Name + "." + p.cfg.IngressDomain
-		d.Port = 80
-		if p.cfg.IngressPort != "" && p.cfg.IngressPort != "80" {
-			host += ":" + p.cfg.IngressPort
-			fmt.Sscan(p.cfg.IngressPort, &d.Port)
+	if host := p.ingressHost(app.Metadata.Name); host != "" {
+		d.Port = p.ingressPort
+		if d.Port != 80 {
+			host += ":" + strconv.Itoa(d.Port)
 		}
 		d.URL = "http://" + host
 	}
 	return d
 }
 
+// ingressHost : l'hôte de l'Ingress du déploiement name, vide sans
+// ingress_domain
+func (p *Provider) ingressHost(name string) string {
+	if p.cfg.IngressDomain == "" {
+		return ""
+	}
+	return name + "." + p.cfg.IngressDomain
+}
+
 // deploymentStatus : santé Argo CD → statut commun aux runtimes
 func deploymentStatus(health string, stopped bool) string {
 	switch {
 	case stopped:
-		return "stopped"
+		return provider.DeploymentStopped
 	case health == "Healthy":
-		return "running"
+		return provider.DeploymentRunning
 	case health == "Progressing", health == "Missing", health == "":
-		return "deploying" // Missing : ressources pas encore créées
+		return provider.DeploymentDeploying // Missing : ressources pas encore créées
 	case health == "Suspended":
-		return "stopped"
+		return provider.DeploymentStopped
 	default:
-		return "error" // Degraded, Unknown
+		return provider.DeploymentError // Degraded, Unknown
 	}
 }
 
@@ -671,21 +684,15 @@ func (p *Provider) removeApp(name string) error {
 	if err := validName(name); err != nil {
 		return err
 	}
-	appPath := "/api/v1/applications/" + url.PathEscape(name)
-	data, status, err := p.argo("GET", appPath, nil)
-	if err != nil {
+	app, err := p.getApp(name)
+	switch {
+	case errors.Is(err, provider.ErrNotFound): // déjà absente
+	case err != nil:
 		return err
-	}
-	switch status {
-	case http.StatusOK:
-		var app application
-		if err := json.Unmarshal(data, &app); err != nil {
-			return fmt.Errorf("argocd: réponse illisible: %w", err)
-		}
-		if app.Metadata.Labels[managedLabel] != managedValue {
-			return fmt.Errorf("application %s : pas créée par Symphony, laissée en place", name)
-		}
-		data, status, err = p.argo("DELETE", appPath+"?cascade=true", nil)
+	case app.Metadata.Labels[managedLabel] != managedValue:
+		return fmt.Errorf("application %s : pas créée par Symphony, laissée en place", name)
+	default:
+		data, status, err := p.argo("DELETE", "/api/v1/applications/"+url.PathEscape(name)+"?cascade=true", nil)
 		if err != nil {
 			return err
 		}
@@ -693,28 +700,10 @@ func (p *Provider) removeApp(name string) error {
 		if status != http.StatusOK && status != http.StatusNotFound && status != http.StatusForbidden {
 			return apiError("suppression de l'Application", status, data)
 		}
-	case http.StatusNotFound, http.StatusForbidden: // déjà absente
-	default:
-		return apiError("état de l'Application", status, data)
 	}
-
 	// Manifests : l'Application est en cours de suppression, Argo CD ne les
-	// relit plus. Un commit par fichier : DeleteFile est la seule suppression
-	// commune aux SCM.
-	files, err := p.scm.ListFiles(p.cfg.Repo, p.cfg.Branch, path.Join(p.cfg.Path, name))
-	if errors.Is(err, provider.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("manifests de %s: %w", name, err)
-	}
-	for _, file := range files {
-		err := p.scm.DeleteFile(p.cfg.Repo, p.cfg.Branch, file, fmt.Sprintf("remove: %s [symphony]", name))
-		if err != nil && !errors.Is(err, provider.ErrNotFound) {
-			return fmt.Errorf("suppression de %s: %w", file, err)
-		}
-	}
-	return nil
+	// relit plus
+	return p.prune(name, nil)
 }
 
 // apiError reprend le message d'erreur d'Argo CD ({"error": ..., "message": ...})

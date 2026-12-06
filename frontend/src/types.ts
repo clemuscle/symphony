@@ -56,6 +56,7 @@ export interface Service {
   }
   spec: {
     type: string
+    system?: string
     language: string
     version: string
     repo: string
@@ -101,6 +102,16 @@ export interface Project {
   deleting?: boolean
   service: Service | null // fiche catalogue, absente si le repo n'en a pas
   environments: Environment[] // vide : pas d'environnements configurés
+  platform: string // forge du repo (gitlab, github)
+  links: { repo: string; pipelines?: string; fiche?: string } // pages du projet dans sa forge
+}
+
+// Un provider en place (GET /api/v1/providers, par section)
+export interface ProviderInfo {
+  id: string
+  type: string // gitlab, argocd, docker…
+  platform?: string // forge d'un SCM, d'un CI ou d'un registry
+  default: boolean
 }
 
 // Stack : modèle de projet, du repo de l'entreprise ou du catalogue officiel
@@ -181,7 +192,7 @@ export interface Task {
   steps: string[]
   step: number
   detail: string
-  result: Record<string, unknown> | null
+  result: TaskResult | null
   error?: string
   wait?: { approval?: boolean; web_url?: string } | null // approbation ou pipeline attendue
   created_by: string
@@ -201,6 +212,17 @@ export interface DeployTarget {
 }
 
 export interface Decision { approved: boolean; by: string; at: string; comment?: string }
+
+// Résultats d'une tâche (clés : constantes Result* de internal/workflows,
+// et approval de internal/tasks), ceux que l'interface lit
+export interface TaskResult {
+  repo?: { web_url?: string }
+  pipeline?: { web_url?: string }
+  pipelines_url?: string
+  deployment?: { url?: string }
+  target?: DeployTarget
+  approval?: Decision
+}
 
 // Un déploiement en attente d'approbation (GET /api/v1/approvals)
 export interface Approval {
@@ -231,6 +253,47 @@ export interface Release {
   task_id?: number
   created_at: string
   updated_at: string
+}
+
+// Santé d'un environnement d'un projet (GET /projects/{nom}/health)
+export interface Signals {
+  up: number | null
+  request_rate: number | null // req/s
+  error_ratio: number | null // 0..1
+  latency_p99: number | null // secondes
+  availability: number | null // 0..1, sur la fenêtre des SLO
+  window: string
+  query: string
+  requests: { time: string; value: number }[]
+}
+
+export interface SLOStatus {
+  availability_target?: number
+  latency_p99_target?: number
+  availability_met?: boolean
+  latency_met?: boolean
+  error_budget_left?: number
+}
+
+export interface ServiceHealth {
+  environment: string
+  runtime: string
+  metrics_provider: string
+  logs_provider: string
+  signals?: Signals
+  slo?: SLOStatus
+  error?: string
+}
+
+export interface LogLine { time: string; line: string }
+
+// Secrets d'un projet (self-service) : noms et clés, jamais les valeurs
+export interface SecretInfo { name: string; keys: string[]; updated_at?: string }
+
+export interface ProjectSecrets {
+  provider: string // vide : pas de section app_secrets
+  prefix: string // apps/<projet>
+  secrets: SecretInfo[]
 }
 
 export interface Group { name: string; path: string }
@@ -284,7 +347,7 @@ export interface AuditEntry {
 }
 
 // Page Administration (GET /api/v1/admin/status)
-export type ProviderKind = 'scm' | 'ci' | 'registry' | 'runtime' | 'secrets' | 'identity' | 'notifications'
+export type ProviderKind = 'scm' | 'ci' | 'registry' | 'runtime' | 'secrets' | 'identity' | 'notifications' | 'observability'
 
 export interface ConfigStatus {
   source: string

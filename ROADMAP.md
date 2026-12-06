@@ -297,11 +297,17 @@ précédente.
 
 ## v0.16 — Exploiter ses services
 
-- [ ] Secrets en self-service (Vault ou OpenBao, Secrets Kubernetes / SOPS), écrits sous
-      `apps/<projet>/` et jamais réaffichés
-- [ ] Provider d'observabilité (Prometheus, Loki) : état, erreurs, latence et SLO par
+- [x] Secrets en self-service (Vault ou OpenBao), écrits sous `apps/<projet>/` et jamais
+      réaffichés ; Secrets Kubernetes / SOPS quand un utilisateur tout Kubernetes le demandera
+- [x] Provider d'observabilité (Prometheus, Loki) : état, erreurs, latence et SLO par
       service et environnement
-- [ ] Runtime Docker prêt pour la production : hôtes distants, TLS, reverse proxy
+- [x] Runtime Docker prêt pour la production : hôtes distants, TLS, reverse proxy
+
+Fini quand : dans la démo, une équipe écrit un secret de son appli sans accès au coffre et
+le retrouve dans son service ; la page d'un projet montre le trafic, les erreurs, la
+latence et les SLO de chaque environnement sur Kubernetes, et ses journaux ; un service
+sur Docker répond derrière Traefik à son nom, et un hôte Docker distant se pilote en TLS
+mutuel (vérifié par la CI).
 
 ## v0.17 — Prêt à être adopté
 

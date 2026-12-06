@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,10 +21,6 @@ import (
 
 // DefaultDiscoveryInterval : délai entre deux scans
 const DefaultDiscoveryInterval = 5 * time.Minute
-
-// ProjectNameRe : nom de projet (DNS : utilisable tel quel comme nom
-// Kubernetes, d'image et d'hôte)
-var ProjectNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // DiscoverySource : un groupe scanné, providers résolus
 type DiscoverySource struct {
@@ -174,9 +168,6 @@ func (d *Discoverer) SetSettings(s DiscoverySettings) {
 
 // Wake demande un scan sans attendre l'intervalle
 func (d *Discoverer) Wake() {
-	if d == nil {
-		return
-	}
 	select {
 	case d.wake <- struct{}{}:
 	default:
@@ -206,17 +197,15 @@ func (d *Discoverer) Start() {
 
 // Report : le dernier scan
 func (d *Discoverer) Report() DiscoveryReport {
-	if d == nil {
-		return DiscoveryReport{Sources: []SourceReport{}, Errors: []DiscoveryError{}, Orphans: []DiscoveryOrphan{}}
-	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	r := d.report
 	r.Enabled = len(d.settings.Sources) > 0
 	r.Interval = FormatInterval(cmpInterval(d.settings.Interval))
-	r.Sources = slices.Clone(r.Sources)
-	r.Errors = slices.Clone(r.Errors)
-	r.Orphans = slices.Clone(r.Orphans)
+	// Copies jamais nulles : le front lit des listes, même avant le premier scan
+	r.Sources = append([]SourceReport{}, r.Sources...)
+	r.Errors = append([]DiscoveryError{}, r.Errors...)
+	r.Orphans = append([]DiscoveryOrphan{}, r.Orphans...)
 	return r
 }
 
@@ -242,9 +231,6 @@ func cmpInterval(i time.Duration) time.Duration {
 // Matched : le projet découvert name est encore donné par sa source (le
 // retirer de Symphony ne servirait à rien : le scan suivant le reprendrait)
 func (d *Discoverer) Matched(name string) bool {
-	if d == nil {
-		return false
-	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.matched[name]
@@ -427,13 +413,13 @@ func foundProject(content string, src DiscoverySource, repo provider.Repo) (Foun
 	if err != nil {
 		return FoundProject{}, err
 	}
-	if !ProjectNameRe.MatchString(f.Name) {
-		return FoundProject{}, fmt.Errorf("metadata.name %q : minuscules, chiffres et tirets, 63 caractères max.", f.Name)
+	if err := provider.CheckName("metadata.name", f.Name); err != nil {
+		return FoundProject{}, err
 	}
 	m := f.Service.Metadata
-	port := 8080
-	if p := m.Annotations[AnnotationPort]; p != "" {
-		port, _ = strconv.Atoi(p) // vérifié par ParseFiche
+	port, _ := Port(f.Service) // vérifié par ParseFiche
+	if port == 0 {
+		port = provider.DefaultPort
 	}
 	return FoundProject{
 		Name:        f.Name,

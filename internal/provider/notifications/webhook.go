@@ -32,8 +32,16 @@ func NewWebhook(raw string) (*Webhook, error) {
 
 // Host : l'hôte du webhook, seule partie montrée (page Administration, erreurs)
 func (w *Webhook) Host() string {
-	u, _ := url.Parse(w.url)
+	u, _ := url.Parse(w.url) // vérifiée par NewWebhook
 	return u.Host
+}
+
+// LinkLabel : le libellé du lien vers Symphony dans un message
+const LinkLabel = "Ouvrir dans Symphony"
+
+// Check : un webhook ne se vérifie qu'en publiant ; rien n'est envoyé
+func (w *Webhook) Check() (string, error) {
+	return "webhook " + w.Host() + " (non testé : un essai publierait un message)", nil
 }
 
 // Post envoie payload en JSON ; une réponse hors 2xx est une erreur

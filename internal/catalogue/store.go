@@ -30,16 +30,6 @@ func (s *Store) Get(name string) (Service, bool) {
 	return svc, ok
 }
 
-func (s *Store) All() []Service {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]Service, 0, len(s.services))
-	for _, svc := range s.services {
-		out = append(out, svc)
-	}
-	return out
-}
-
 func (s *Store) Search(query, tier, lifecycle string) []Service {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

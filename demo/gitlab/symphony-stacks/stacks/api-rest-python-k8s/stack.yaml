@@ -53,6 +53,10 @@ spec:
       when: { kustomize: true }
     - path: deploy/infra
       when: { postgres: true }
+  # Métriques Prometheus (fiche : symphony.io/metrics-path) : scrutées sur
+  # Kubernetes, lues par la page du projet
+  metrics:
+    path: /metrics
   kubernetes:
     kustomize: deploy/kustomize
   infra:

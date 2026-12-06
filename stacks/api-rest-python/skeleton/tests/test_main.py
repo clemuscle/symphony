@@ -26,10 +26,13 @@ def test_root():
 
 
 def test_metrics():
-    """Les métriques Prometheus doivent être exposées"""
+    """Les requêtes sont comptées par code (pas /healthz), avec leur durée"""
+    client.get("/")
+    client.get("/healthz")
     response = client.get("/metrics")
     assert response.status_code == 200
-    assert "http_requests_total" in response.text
+    assert 'http_requests_total{code="200",method="GET"}' in response.text
+    assert "http_request_duration_seconds_bucket" in response.text
 
 
 

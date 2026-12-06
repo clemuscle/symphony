@@ -31,7 +31,7 @@
             <td v-for="(e, i) in columns" :key="e.name" :class="['cell', cellClass(p.name, e.name)]">
               <template v-if="release(p.name, e.name)">
                 <div class="version">
-                  <span :class="['dot', statusOf(p.name, e.name)]" :title="statusOf(p.name, e.name)"></span>
+                  <span :class="['dot', dotLevel(statusOf(p.name, e.name))]" :title="statusOf(p.name, e.name)"></span>
                   <code :title="releaseRef(release(p.name, e.name)!)">{{ shortTag(release(p.name, e.name)!.tag) }}</code>
                   <AppIcon v-if="release(p.name, e.name)!.origin !== 'deploy'" :name="release(p.name, e.name)!.origin === 'rollback' ? 'rollback' : 'promote'"
                     :size="12" :title="originLabels[release(p.name, e.name)!.origin]" />
@@ -60,12 +60,13 @@
 </template>
 
 <script setup lang="ts">
+import { dotLevel } from '../lib/status'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import AppIcon from '../components/AppIcon.vue'
-import { ago } from '../lib/admin'
-import { byProjectEnv, originLabels, releaseRef, shortTag } from '../lib/releases'
-import { awaitingApproval, deployTarget } from '../lib/tasks'
+import { ago } from '../lib/format'
+import { byProjectEnv, mutableTag, originLabels, releaseRef, shortTag } from '../lib/releases'
+import { awaitingApproval, deployTarget, taskDone } from '../lib/tasks'
 import { activeTasks, allTasks } from '../stores/tasks'
 import type { Deployment, Environment, Project, Release } from '../types'
 
@@ -103,7 +104,6 @@ const live = (project: string, env: string) => deployments.value.find(d => d.pro
 // État affiché : celui du runtime si le déploiement existe, sinon celui de l'historique
 function statusOf(project: string, env: string): string {
   const r = release(project, env)
-  if (r?.status === 'failed') return 'error'
   return live(project, env)?.status ?? (r?.status === 'running' ? 'stopped' : r?.status ?? '')
 }
 
@@ -117,7 +117,7 @@ function behind(project: string, prev: string, env: string): boolean {
   const before = release(project, prev)
   const here = release(project, env)
   return !!before && before.status === 'running' && live(project, prev)?.status === 'running' &&
-    !!before.tag && before.tag !== 'latest' && (!here || releaseRef(here) !== releaseRef(before))
+    !mutableTag(before.tag) && (!here || releaseRef(here) !== releaseRef(before))
 }
 
 function cellClass(project: string, env: string): string {
@@ -128,7 +128,7 @@ function cellClass(project: string, env: string): string {
 
 // Un déploiement qui se termine change la matrice : relecture
 const finishedDeploys = computed(() =>
-  allTasks.value.filter(t => t.kind === 'deploy' && (t.status === 'SUCCESS' || t.status === 'FAILED')).length)
+  allTasks.value.filter(t => t.kind === 'deploy' && taskDone(t)).length)
 watch(finishedDeploys, () => load())
 
 const now = ref(new Date())
@@ -141,12 +141,7 @@ onUnmounted(() => clearInterval(timer))
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; gap: 16px; }
-h2 { font-size: 22px; font-weight: 700; }
-.subtitle { color: #888; font-size: 13px; margin-top: 4px; }
 .btn-refresh { padding: 8px 14px; background: white; border: 1px solid #e2e2e2; border-radius: 8px; cursor: pointer; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
-.state { color: #888; text-align: center; padding: 60px; }
-.state.err { color: #c53030; }
 .table-wrap { overflow-x: auto; background: white; border: 1px solid #e2e2e2; border-radius: 12px; }
 .matrix { width: 100%; border-collapse: collapse; font-size: 13px; }
 .matrix th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #888; padding: 12px 16px; border-bottom: 1px solid #eee; white-space: nowrap; }
@@ -166,9 +161,4 @@ h2 { font-size: 22px; font-weight: 700; }
 .chip.approval { background: #fefcbf; color: #92400e; }
 .chip.running { background: #ebf4ff; color: #4c51bf; }
 .chip.promote { background: #f0f4ff; color: #667eea; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e0; display: inline-block; }
-.dot.running { background: #38a169; }
-.dot.deploying { background: #d69e2e; }
-.dot.error, .dot.exited, .dot.failed { background: #e53e3e; }
-.dot.stopped { background: #a0aec0; }
 </style>

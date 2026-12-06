@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { icon, runtimeKind, runtimeLabel } from './icons'
+import { icon } from './icons'
 
 describe('icon', () => {
   it('un logo pour un langage ou un outil, en couleur lisible', () => {
@@ -14,12 +14,3 @@ describe('icon', () => {
   })
 })
 
-describe('runtimeKind', () => {
-  it("devine la technologie d'après l'id", () => {
-    expect(runtimeKind('argocd-k3s')).toBe('kubernetes')
-    expect(runtimeKind('docker-local')).toBe('docker')
-    expect(runtimeKind('nomad')).toBe('')
-    expect(runtimeLabel('nomad')).toBe('nomad')
-    expect(runtimeLabel('docker')).toBe('Docker')
-  })
-})

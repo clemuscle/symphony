@@ -5,9 +5,7 @@
 package ghcr
 
 import (
-	"encoding/json"
-	"fmt"
-	"io"
+	"errors"
 	"net/http"
 	"net/url"
 	"sort"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/provider/forge"
 )
 
 const host = "ghcr.io"
@@ -23,29 +22,15 @@ const host = "ghcr.io"
 type Provider struct {
 	id      string
 	owner   string // propriétaire par défaut des images (si repoPath n'en a pas)
-	token   string
-	apiURL  string
-	client  *http.Client
+	token   string // mot de passe des pulls (Auth)
+	api     *forge.Client
 	mu      sync.Mutex
 	login   string            // utilisateur du jeton, lu au premier besoin
 	ownerOf map[string]string // owner → "orgs/<owner>" ou "user"
 }
 
 func New(id, owner, token string) *Provider {
-	return &Provider{
-		id:      id,
-		owner:   owner,
-		token:   token,
-		apiURL:  "https://api.github.com",
-		client:  &http.Client{Timeout: 15 * time.Second},
-		ownerOf: map[string]string{},
-	}
-}
-
-// WithAPIURL : autre API GitHub (tests, GitHub Enterprise)
-func (p *Provider) WithAPIURL(u string) *Provider {
-	p.apiURL = strings.TrimRight(u, "/")
-	return p
+	return &Provider{id: id, owner: owner, token: token, api: forge.GitHub(forge.GitHubAPI, token), ownerOf: map[string]string{}}
 }
 
 func (p *Provider) ID() string { return p.id }
@@ -76,6 +61,15 @@ func (p *Provider) Auth() *provider.RegistryAuth {
 	return &provider.RegistryAuth{Username: login, Password: p.token, ServerAddress: host}
 }
 
+type packageVersion struct {
+	UpdatedAt time.Time `json:"updated_at"`
+	Metadata  struct {
+		Container struct {
+			Tags []string `json:"tags"`
+		} `json:"container"`
+	} `json:"metadata"`
+}
+
 // ListTags : tags des versions du package, la plus récente d'abord ("latest"
 // en tête). Un repo sans image publiée renvoie une liste vide.
 func (p *Provider) ListTags(repoPath string) ([]string, error) {
@@ -84,20 +78,13 @@ func (p *Provider) ListTags(repoPath string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var versions []struct {
-		UpdatedAt time.Time `json:"updated_at"`
-		Metadata  struct {
-			Container struct {
-				Tags []string `json:"tags"`
-			} `json:"container"`
-		} `json:"metadata"`
+	versions, err := forge.List[packageVersion](p.api, "versions du package "+owner+"/"+name,
+		base+"/packages/container/"+url.PathEscape(name)+"/versions")
+	if errors.Is(err, provider.ErrNotFound) {
+		return []string{}, nil
 	}
-	status, err := p.api("GET", base+"/packages/container/"+url.PathEscape(name)+"/versions?per_page=100", &versions)
 	if err != nil {
 		return nil, err
-	}
-	if status == http.StatusNotFound {
-		return []string{}, nil
 	}
 	sort.SliceStable(versions, func(i, j int) bool { return versions[i].UpdatedAt.After(versions[j].UpdatedAt) })
 	tags := []string{}
@@ -125,7 +112,7 @@ func (p *Provider) DeleteImages(repoPath string) error {
 	if err != nil {
 		return err
 	}
-	status, err := p.api("DELETE", base+"/packages/container/"+url.PathEscape(name), nil)
+	data, status, err := p.api.Do("DELETE", base+"/packages/container/"+url.PathEscape(name), nil)
 	if err != nil {
 		return err
 	}
@@ -133,7 +120,7 @@ func (p *Provider) DeleteImages(repoPath string) error {
 	case http.StatusNoContent, http.StatusNotFound:
 		return nil
 	}
-	return fmt.Errorf("ghcr: suppression du package %s/%s : status %d", owner, name, status)
+	return p.api.Error("suppression du package "+owner+"/"+name, status, data)
 }
 
 // packages : préfixe de l'API des packages pour owner : /orgs/<owner> pour
@@ -159,7 +146,7 @@ func (p *Provider) packages(owner string) (string, error) {
 	return base, nil
 }
 
-// user : login de l'utilisateur du jeton
+// user : login de l'utilisateur du jeton, lu une fois
 func (p *Provider) user() (string, error) {
 	p.mu.Lock()
 	login := p.login
@@ -167,63 +154,20 @@ func (p *Provider) user() (string, error) {
 	if login != "" {
 		return login, nil
 	}
-	var u struct {
-		Login string `json:"login"`
-	}
-	status, err := p.api("GET", "/user", &u)
+	login, err := p.api.User()
 	if err != nil {
 		return "", err
-	}
-	if status != http.StatusOK || u.Login == "" {
-		return "", fmt.Errorf("ghcr: utilisateur du jeton illisible (status %d)", status)
 	}
 	p.mu.Lock()
-	p.login = u.Login
+	p.login = login
 	p.mu.Unlock()
-	return u.Login, nil
+	return login, nil
 }
 
-// api appelle l'API GitHub ; v reçoit la réponse si elle est en 2xx. Les
-// statuts autres que 2xx et 404 sont des erreurs.
-func (p *Provider) api(method, path string, v any) (int, error) {
-	req, err := http.NewRequest(method, p.apiURL+path, nil)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("ghcr: %w", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return resp.StatusCode, nil
-	case resp.StatusCode >= 300:
-		return resp.StatusCode, fmt.Errorf("ghcr: %s %s : status %d — %s", method, path, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	if v != nil && len(body) > 0 {
-		if err := json.Unmarshal(body, v); err != nil {
-			return resp.StatusCode, fmt.Errorf("ghcr: réponse illisible: %w", err)
-		}
-	}
-	return resp.StatusCode, nil
-}
-
-// Check : l'utilisateur du jeton (GET /user)
 func (p *Provider) Check() (string, error) {
-	var u struct {
-		Login string `json:"login"`
-	}
-	status, err := p.api("GET", "/user", &u)
+	login, err := p.user()
 	if err != nil {
 		return "", err
 	}
-	if status == http.StatusNotFound || u.Login == "" {
-		return "", fmt.Errorf("ghcr: utilisateur du jeton illisible (status %d)", status)
-	}
-	return "connecté en tant que " + u.Login, nil
+	return "connecté en tant que " + login, nil
 }
