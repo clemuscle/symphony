@@ -68,5 +68,8 @@
         ]
       }
     ]
+  },
+  "skillOverrides": {
+    "ship-local": "off"
   }
 }
