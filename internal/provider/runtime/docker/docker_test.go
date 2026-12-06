@@ -131,7 +131,7 @@ func TestStartAndWatchHealth(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			})
-			p.HealthTimeout = c.timeout
+			p.healthTimeout = c.timeout
 			err := p.startAndWatch("abc")
 			switch {
 			case c.wantErr == "" && err != nil:

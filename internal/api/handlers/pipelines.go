@@ -2,17 +2,19 @@ package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/database"
-	"github.com/clemuscle/symphony/internal/provider"
 	"github.com/go-chi/chi/v5"
 )
 
 // TriggerPipeline relance la pipeline d'un projet, sur son repo et avec son
 // CI, sans variables : une pipeline paramétrée passe par une action Day-2,
 // dont les entrées sont déclarées et validées
-func TriggerPipeline(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func TriggerPipeline(d *app.Deps) http.HandlerFunc {
+	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Project string `json:"project"`
@@ -49,16 +51,9 @@ func TriggerPipeline(providers *provider.Registry, db *database.DB) http.Handler
 			return
 		}
 
-		db.CreatePipeline(&database.Pipeline{
-			ProjectName: proj.RepoPath,
-			PipelineID:  pipeline.ID,
-			CIProvider:  ci.ID(),
-			Type:        "manual",
-			Status:      pipeline.Status,
-			WebURL:      pipeline.WebURL,
-			Ref:         pipeline.Ref,
-			TriggeredBy: userID(r),
-		})
+		if err := db.RecordPipeline(proj.RepoPath, ci.ID(), database.PipelineManual, userID(r), *pipeline); err != nil {
+			slog.Warn("historique des pipelines", "project", proj.Name, "error", err)
+		}
 		audit(db, r, "trigger_pipeline", proj.Name, map[string]any{
 			"ref":         req.Ref,
 			"ci_provider": ci.ID(),
@@ -69,7 +64,8 @@ func TriggerPipeline(providers *provider.Registry, db *database.DB) http.Handler
 	}
 }
 
-func GetPipelineStatus(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func GetPipelineStatus(d *app.Deps) http.HandlerFunc {
+	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		repoPath := q.Get("repo")
@@ -93,12 +89,15 @@ func GetPipelineStatus(providers *provider.Registry, db *database.DB) http.Handl
 			return
 		}
 
-		db.UpdatePipelineStatus(pipelineID, pipeline.Status)
+		if err := db.UpdatePipelineStatus(pipelineID, pipeline.Status); err != nil {
+			slog.Warn("historique des pipelines", "pipeline", pipelineID, "error", err)
+		}
 		respond(w, http.StatusOK, pipeline)
 	}
 }
 
-func ListPipelines(db *database.DB) http.HandlerFunc {
+func ListPipelines(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		// wildcard : le nom de projet contient un "/" (ex. root/mon-projet)
 		project := chi.URLParam(r, "*")

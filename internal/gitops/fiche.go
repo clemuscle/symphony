@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -26,17 +27,25 @@ const (
 	LegacyAPIVersion    = "symphony/v1"
 
 	// Annotations de la fiche lues par Symphony
-	AnnotationTier       = "symphony.io/tier"
-	AnnotationLanguage   = "symphony.io/language"
-	AnnotationVersion    = "symphony.io/version"
-	AnnotationRegistry   = "symphony.io/registry"
-	AnnotationDocs       = "symphony.io/docs"
-	AnnotationPort       = "symphony.io/port" // port de l'appli d'un projet découvert
-	AnnotationTeamName   = "symphony.io/team-name"
-	AnnotationTeamSlack  = "symphony.io/team-slack"
-	AnnotationTeamEmail  = "symphony.io/team-email"
-	AnnotationSourceLoc  = "backstage.io/source-location"
-	sourceLocationPrefix = "url:"
+	AnnotationTier     = "symphony.io/tier"
+	AnnotationLanguage = "symphony.io/language"
+	AnnotationVersion  = "symphony.io/version"
+	AnnotationRegistry = "symphony.io/registry"
+	AnnotationDocs     = "symphony.io/docs"
+	AnnotationPort     = "symphony.io/port" // port de l'appli d'un projet découvert
+	// Observabilité : chemin des métriques Prometheus (scrutées sur Kubernetes),
+	// et requêtes qui remplacent celles par convention
+	AnnotationMetricsPath     = "symphony.io/metrics-path"
+	AnnotationPromSelector    = "symphony.io/prometheus-selector"
+	AnnotationPromRequestRate = "symphony.io/prometheus-request-rate"
+	AnnotationPromErrorRatio  = "symphony.io/prometheus-error-ratio"
+	AnnotationPromLatencyP99  = "symphony.io/prometheus-latency-p99"
+	AnnotationLokiSelector    = "symphony.io/loki-selector"
+	AnnotationTeamName        = "symphony.io/team-name"
+	AnnotationTeamSlack       = "symphony.io/team-slack"
+	AnnotationTeamEmail       = "symphony.io/team-email"
+	AnnotationSourceLoc       = "backstage.io/source-location"
+	sourceLocationPrefix      = "url:"
 )
 
 // Fiche : une fiche lue, avec ce que la page Administration et la découverte
@@ -87,13 +96,6 @@ type backstageSpec struct {
 	SLO          *catalogue.SLO          `yaml:"slo,omitempty"`
 	Kubernetes   *catalogue.Kubernetes   `yaml:"kubernetes,omitempty"`
 	Infra        *catalogue.Infra        `yaml:"infra,omitempty"`
-}
-
-// ParseService lit la fiche d'un projet et lui donne le nom du projet. Une
-// fiche invalide est une erreur, pas une fiche vide.
-func ParseService(name, content string) (catalogue.Service, error) {
-	f, err := ParseFiche(content, name)
-	return f.Service, err
 }
 
 // ParseFiche lit une fiche. Un fichier Backstage peut décrire plusieurs
@@ -188,6 +190,35 @@ func parseLegacy(doc *yaml.Node, name string) (Fiche, error) {
 	return f, nil
 }
 
+// annotated : les champs du service qui sont des annotations de la fiche,
+// lus et écrits par la même table
+func annotated(svc *catalogue.Service) map[string]*string {
+	m, sp := &svc.Metadata, &svc.Spec
+	return map[string]*string{
+		AnnotationTier:      &m.Tier,
+		AnnotationTeamName:  &m.Team.Name,
+		AnnotationTeamSlack: &m.Team.Slack,
+		AnnotationTeamEmail: &m.Team.Email,
+		AnnotationLanguage:  &sp.Language,
+		AnnotationVersion:   &sp.Version,
+		AnnotationRegistry:  &sp.Registry,
+		AnnotationDocs:      &sp.Docs,
+	}
+}
+
+// Port : le port de l'appli que déclare la fiche (symphony.io/port), 0 sans
+func Port(svc catalogue.Service) (int, error) {
+	p := svc.Metadata.Annotations[AnnotationPort]
+	if p == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, fmt.Errorf("annotation %s : port invalide %q", AnnotationPort, p)
+	}
+	return n, nil
+}
+
 func fromBackstage(e backstageEntity, name string) (Fiche, error) {
 	if e.APIVersion != BackstageAPIVersion {
 		return Fiche{}, fmt.Errorf("apiVersion %s : %s attendu", e.APIVersion, BackstageAPIVersion)
@@ -200,34 +231,26 @@ func fromBackstage(e backstageEntity, name string) (Fiche, error) {
 			Name:        e.Metadata.Name,
 			Description: e.Metadata.Description,
 			Owner:       entityName(e.Spec.Owner),
-			Team: catalogue.Team{
-				Name:  a[AnnotationTeamName],
-				Slack: a[AnnotationTeamSlack],
-				Email: a[AnnotationTeamEmail],
-			},
 			Tags:        e.Metadata.Tags,
-			Tier:        a[AnnotationTier],
 			Lifecycle:   e.Spec.Lifecycle,
 			Labels:      e.Metadata.Labels,
 			Annotations: a,
 		},
 		Spec: catalogue.ServiceSpec{
 			Type:         e.Spec.Type,
-			Language:     a[AnnotationLanguage],
-			Version:      a[AnnotationVersion],
+			System:       e.Spec.System,
 			Repo:         strings.TrimSuffix(strings.TrimPrefix(a[AnnotationSourceLoc], sourceLocationPrefix), "/"),
-			Registry:     a[AnnotationRegistry],
-			Docs:         a[AnnotationDocs],
 			Actions:      e.Spec.Actions,
 			Environments: e.Spec.Environments,
 			Kubernetes:   e.Spec.Kubernetes,
 			Infra:        e.Spec.Infra,
 		},
 	}
-	if p := a[AnnotationPort]; p != "" {
-		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
-			return Fiche{}, fmt.Errorf("annotation %s : port invalide %q", AnnotationPort, p)
-		}
+	for k, field := range annotated(&svc) {
+		*field = a[k]
+	}
+	if _, err := Port(svc); err != nil {
+		return Fiche{}, err
 	}
 	for _, l := range e.Metadata.Links {
 		svc.Spec.Links = append(svc.Spec.Links, catalogue.Link{Title: l.Title, URL: l.URL, Icon: l.Icon})
@@ -287,18 +310,9 @@ func RenderFiche(svc catalogue.Service, header string) (string, error) {
 	for k, v := range m.Annotations {
 		annotations[k] = v
 	}
-	for k, v := range map[string]string{
-		AnnotationTier:      m.Tier,
-		AnnotationLanguage:  sp.Language,
-		AnnotationVersion:   sp.Version,
-		AnnotationRegistry:  sp.Registry,
-		AnnotationDocs:      sp.Docs,
-		AnnotationTeamName:  m.Team.Name,
-		AnnotationTeamSlack: m.Team.Slack,
-		AnnotationTeamEmail: m.Team.Email,
-	} {
-		if v != "" {
-			annotations[k] = v
+	for k, field := range annotated(&svc) {
+		if *field != "" {
+			annotations[k] = *field
 		}
 	}
 	if sp.Repo != "" {
@@ -314,9 +328,10 @@ func RenderFiche(svc catalogue.Service, header string) (string, error) {
 			Tags:        m.Tags,
 		},
 		Spec: backstageSpec{
-			Type:         firstNonEmpty(sp.Type, "service"),
-			Lifecycle:    firstNonEmpty(m.Lifecycle, "experimental"),
-			Owner:        firstNonEmpty(m.Owner, "unknown"),
+			Type:         cmp.Or(sp.Type, "service"),
+			Lifecycle:    cmp.Or(m.Lifecycle, catalogue.DefaultLifecycle),
+			Owner:        cmp.Or(m.Owner, "unknown"),
+			System:       sp.System,
 			Environments: sp.Environments,
 			Actions:      sp.Actions,
 			Kubernetes:   sp.Kubernetes,
@@ -349,15 +364,6 @@ func RenderFiche(svc catalogue.Service, header string) (string, error) {
 		return "", err
 	}
 	return buf.String(), nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // cleanTags retire les étiquettes vides

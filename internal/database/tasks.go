@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,9 @@ type TaskWait struct {
 // Finished : la tâche est terminée (succès ou échec)
 func (t *Task) Finished() bool { return t.Status == TaskSuccess || t.Status == TaskFailed }
 
+// AwaitingApproval : la tâche attend la décision d'un lead
+func (t *Task) AwaitingApproval() bool { return !t.Finished() && t.Wait != nil && t.Wait.Approval }
+
 // ErrTaskNotFound : aucune tâche avec cet id
 var ErrTaskNotFound = errors.New("tâche introuvable")
 
@@ -82,7 +86,10 @@ func scanTask(row interface{ Scan(...any) error }) (*Task, error) {
 
 // CreateTask enregistre une tâche (PENDING) et renseigne son id
 func (db *DB) CreateTask(t *Task) error {
-	steps, _ := json.Marshal(t.Steps)
+	steps, err := json.Marshal(t.Steps)
+	if err != nil {
+		return fmt.Errorf("tâche : étapes : %w", err)
+	}
 	return db.QueryRow(`
 		INSERT INTO tasks (kind, resource, status, steps, params, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6)
@@ -97,7 +104,10 @@ func (db *DB) UpdateTask(t *Task) error {
 	// chaîne vide, refusée par la colonne JSONB
 	var wait any
 	if t.Wait != nil {
-		b, _ := json.Marshal(t.Wait)
+		b, err := json.Marshal(t.Wait)
+		if err != nil {
+			return fmt.Errorf("tâche %d : attente : %w", t.ID, err)
+		}
 		wait = string(b)
 	}
 	return db.QueryRow(`
@@ -117,7 +127,9 @@ func (db *DB) GetTask(id int64) (*Task, error) {
 	return t, err
 }
 
-// TaskFilter : resource et status vides = toutes ; Unfinished : PENDING et RUNNING
+// TaskFilter : Resource vide = toutes. Unfinished : PENDING et RUNNING,
+// toutes (elles sont peu nombreuses, et une tâche oubliée ne reprendrait
+// pas) ; sinon les Limit plus récentes (défaut 50).
 type TaskFilter struct {
 	Resource   string
 	Unfinished bool
@@ -126,13 +138,14 @@ type TaskFilter struct {
 
 // ListTasks : les plus récentes d'abord
 func (db *DB) ListTasks(f TaskFilter) ([]Task, error) {
-	if f.Limit <= 0 {
-		f.Limit = 50
+	var limit any // NULL : pas de limite
+	if !f.Unfinished {
+		limit = cmp.Or(max(f.Limit, 0), 50)
 	}
 	rows, err := db.Query(`SELECT `+taskColumns+` FROM tasks
 		WHERE ($1 = '' OR resource = $1)
-		  AND (NOT $2 OR status IN ('PENDING', 'RUNNING'))
-		ORDER BY created_at DESC, id DESC LIMIT $3`, f.Resource, f.Unfinished, f.Limit)
+		  AND (NOT $2 OR status IN ($3, $4))
+		ORDER BY created_at DESC, id DESC LIMIT $5`, f.Resource, f.Unfinished, TaskPending, TaskRunning, limit)
 	if err != nil {
 		return nil, err
 	}

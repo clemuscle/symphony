@@ -132,19 +132,21 @@ cluster ; on y utilise `argocd`.
 
 | Paquet | Rôle |
 |---|---|
-| `cmd/symphony` | Composition : bootstrap et source de config (`config.go`), secrets et résolution des références (`secrets.go`), construction des providers (`providers.go`), schéma des providers (`schema.go`), `symphony validate` (`validate.go`), assemblage (`main.go`) |
+| `cmd/symphony` | Composition : compilation d'une configuration en trois étapes, `declare` (définitions, annuaire des providers), `settle` (sections vérifiées contre l'annuaire), `build` (providers, secrets résolus) dans `compile.go` ; types de providers et leurs clés (`providers.go`, d'où dérivent schéma et référence) ; bootstrap et rechargement à chaud (`config.go`) ; secrets (`secrets.go`) ; `symphony validate` (`validate.go`, les mêmes étapes hors ligne) ; assemblage (`main.go`) |
+| `internal/app` | `Settings`, ce qu'une version de la configuration règle (politique, webhooks, environnements, notifications, secrets des applis, observabilité, découverte, stacks) ; `Live`, la version en place, remplacée d'un bloc ; `Deps`, ce que reçoivent l'API et les tâches |
 | `internal/config` | Types de `symphony.yaml` et décodage (`${VAR}` remplacées par l'environnement) ; `Status`, l'état de la configuration en place pour la page Administration |
-| `internal/provider` | Interfaces, `Registry` (providers par id, remplaçable d'un bloc), références `secret://` (`secretref.go`) et implémentations : `scm/gitlab`, `scm/github`, `ci/gitlabci`, `ci/githubactions`, `registry/gitlabregistry`, `registry/ghcr`, `runtime/docker`, `runtime/argocd`, `secrets/env`, `secrets/vault`, `identity/oidc`, `identity/keycloak`, `notifications/slack`, `notifications/teams` |
+| `internal/provider` | Interfaces et constantes communes (statuts, plateformes), `Registry` (une section par type de provider, remplaçable d'un bloc) et `Directory` (l'annuaire hors ligne des ids et types), client de chaque forge (`forge/`), références `secret://` (`secretref.go`) et implémentations : `scm/gitlab`, `scm/github`, `ci/gitlabci`, `ci/githubactions`, `registry/gitlabregistry`, `registry/ghcr`, `runtime/docker`, `runtime/argocd`, `secrets/env`, `secrets/vault`, `identity/oidc`, `identity/keycloak`, `notifications/slack`, `notifications/teams` |
 | `internal/gitops` | `Syncer` (fiche `catalog-info.yaml` de chaque projet, format dans `fiche.go`), `Discoverer` (services existants) et `StackLoader` (stacks du repo et catalogue officiel : format dans `stack.go`, paramètres et JSON Schema dans `parameters.go`) |
 | `stacks` | Catalogue officiel de stacks, embarqué (`go:embed`) |
 | `internal/catalogue` | Store en mémoire des fiches, dans le format interne (`catalogue.Service`) |
+| `internal/workflows` | Types de tâches et leurs étapes : créer, déployer, supprimer un projet, lancer une action ; notifications des équipes |
 | `internal/tasks` | Moteur de tâches : étapes enregistrées en base, attente de pipelines (webhook ou sondage) ou d'une approbation (`Decide`), reprise au démarrage, diffusion des changements (`Hub`, pour le SSE) |
 | `internal/notify` | Notifications des équipes : canaux de chaque équipe (section `notifications`), envois en arrière-plan |
-| `internal/webhook` | Réception des événements de pipeline GitLab (`/webhooks/gitlab`, secret partagé) |
+| `internal/webhook` | Réception des événements de pipeline (`/webhooks/<forge>`, secret partagé) ; ce qu'envoie chaque forge est décrit dans `internal/provider/forge` (`Hooks`) |
 | `internal/database` | PostgreSQL via `database/sql` : `projects`, `pipelines`, `deployments` (l'historique des versions par environnement), `tasks`, `audit_log` ; migrations embarquées |
 | `internal/api` | Routeur chi, handlers par domaine, `/healthz` |
 | `internal/metrics` | Métriques Prometheus sur `/metrics` ; `internal/provider/instrumented` enveloppe chaque provider pour mesurer ses appels et retient le dernier (page Administration) |
-| `internal/auth` | OIDC (connexion, retour, déconnexion), cookie de session signé, rôles, CSRF, CORS ; `Holder` remplacé d'un bloc au rechargement de la config |
+| `internal/auth` | OIDC (connexion, retour, déconnexion), cookie de session signé, rôles, CSRF, CORS ; politique lue dans les réglages en place (`app.Live`) |
 | `internal/web` | Front compilé embarqué (`go:embed`), avec repli sur `index.html` pour les routes Vue |
 | `frontend/` | Vue 3 + Vite : pages Projets (avec leur fiche, l'historique et le retour arrière), Catalogue (stacks et leur formulaire), Déploiements, Versions (matrice versions × environnements), Activité (avec les approbations), Administration (admin) |
 
@@ -160,7 +162,7 @@ L'API valide la demande, enregistre une **tâche** et répond `202` avec elle ; 
 ```
 PENDING ──► RUNNING ──► SUCCESS
                │   ▲
-               │   └── pipeline terminée (webhook GitLab, ou sondage du provider CI)
+               │   └── pipeline terminée (webhook de la forge, ou sondage du provider CI)
                ▼
             FAILED
 ```
@@ -300,6 +302,17 @@ synchronisé et pods prêts, ou conteneur démarré), 5 min au plus.
    dépassé) l'ancien redémarre et l'erreur contient les derniers logs du nouveau et la
    sortie de son healthcheck.
 
+**Docker en production.** Un runtime `docker` vise un hôte : son socket local, un proxy
+de socket, ou un démon distant par l'API Docker en TLS mutuel (`tcp://<hôte>:2376`,
+`dockerd --tlsverify`, certificats client en `secret://`), le mode distant officiel de
+Docker. Plusieurs hôtes font plusieurs runtimes, que les environnements désignent. Les
+services sont publiés sur un port de l'hôte (URL sur `public_host`), ou, avec
+`traefik_domain`, exposés par le Traefik de l'hôte : Symphony pose les labels de routage
+(`Host(<projet>-<env>.<domaine>)`, entrypoint, TLS et résolveur de certificats), rattache
+le conteneur au réseau de Traefik et ne publie plus de port ; l'URL est gardée dans un
+label (`symphony.url`). Pendant la bascule, l'ancien conteneur est arrêté avant que le
+nouveau démarre : Traefik ne voit jamais deux routeurs du même nom.
+
 ### Environnements et promotion
 
 L'équipe plateforme déclare les environnements dans `symphony.yaml`, dans l'ordre de
@@ -371,6 +384,41 @@ avec ses jetons) ni les secrets d'un autre projet. Le runtime décide du transpo
   Vault par le `ClusterSecretStore` configuré (`secret_store`) et crée le Secret
   `<déploiement>-env`, que le Deployment lit (`secretKeyRef`). Sans `secret_store`, un
   déploiement avec des secrets est refusé plutôt que d'écrire une valeur dans Git.
+
+**Secrets en self-service** (section `app_secrets`) : l'équipe d'un projet (developer,
+lead ou admin, `authorizeProject`) écrit ses secrets depuis Symphony
+(`PUT /api/v1/projects/{nom}/secrets/{secret}`, une clé à la fois) dans le provider de
+secrets désigné, sous `apps/<projet>/<secret>` ; la réponse donne la référence à citer
+dans la fiche. Les valeurs ne repartent jamais : la liste ne donne que les noms, les clés
+et la date d'écriture ; l'audit nomme le secret et la clé. Le provider doit savoir écrire
+(`ListSecrets`, `PutSecret`, `DeleteSecret` : `vault`, Vault ou OpenBao, KV v1 ou v2 ;
+`env` répond `ErrUnsupported`) ; Symphony a besoin d'écrire sous `apps/*`, ses propres
+jetons (`symphony/*`) restent en lecture. Supprimer un projet supprime ses secrets
+(étape « Secrets »), sauf pour un projet découvert, qui les garde comme son repo.
+
+### Observabilité des services (providers `observability`)
+
+Un provider `prometheus` lit les métriques, un provider `loki` les journaux ; chaque
+runtime désigne les siens (clés `metrics` et `logs`), puisqu'un Prometheus observe en
+général un cluster. Par convention, les séries et les flux d'un service portent
+`symphony_project` et `symphony_environment` : le runtime `argocd` pose les labels
+`symphony/project` et `symphony/environment` sur les pods (manifests générés, valeur
+`podLabels` d'un chart, labels de templates d'une base Kustomize), que la configuration
+usuelle de Prometheus (job `kubernetes-pods`) et un collecteur de journaux (Alloy en
+démo) recopient. Quand la fiche déclare ses métriques (`symphony.io/metrics-path`,
+écrite à la création depuis `spec.metrics` de la stack), le runtime ajoute les
+annotations `prometheus.io/scrape`, `port` et `path`.
+
+`GET /api/v1/projects/{nom}/health` rend, par environnement : instances qui répondent,
+requêtes par seconde, part de 5xx et latence p99 sur 5 min (à partir de
+`http_requests_total{code}` et `http_request_duration_seconds`), disponibilité sur la
+fenêtre des SLO (`slo_window`, 30 jours par défaut), et l'état face aux objectifs de la
+fiche (`spec.slo` : disponibilité, latence p99, budget d'erreur restant). Une fiche peut
+changer le sélecteur ou les requêtes (`symphony.io/prometheus-selector`, `-request-rate`,
+`-error-ratio`, `-latency-p99`, où `{{selector}}` est remplacé). Un provider en erreur ne
+fait pas échouer la page : l'environnement porte un message sans détail (journalisé avec
+l'identifiant de la requête). Les journaux (`…/logs`, Loki, filtre d'erreurs, texte,
+profondeur jusqu'à 7 jours) sont réservés à l'équipe du projet, comme ceux du runtime.
 
 ### Déployer sur Kubernetes (runtime `argocd`, GitOps)
 
@@ -521,7 +569,7 @@ un repo ne peut pas lancer les pipelines d'un autre avec le jeton de Symphony.
 
 Plus les métriques du runtime Go et du processus. Les routes sont étiquetées par leur motif
 (`/api/v1/projects/{name}`), jamais par le chemin, pour garder un nombre de séries borné.
-Les appels aux providers sont mesurés par des décorateurs posés dans `buildProviders` : les
+Les appels aux providers sont mesurés par des décorateurs posés à leur construction (`providerTypes`) : les
 implémentations n'en savent rien.
 
 ## Sécurité
@@ -535,7 +583,7 @@ implémentations n'en savent rien.
 | Secrets | providers de secrets (Vault par AppRole en démo, variables d'environnement) ; références `secret://` dans la configuration, résolues dans une copie ; jamais dans les fichiers, les logs, les résultats de tâches ni le repo de déploiement. Secrets des applis : limités à `apps/<projet>/`, passés par External Secrets sur Kubernetes | — |
 | Production | environnement protégé : seule une image saine en staging y est promue | — |
 | Argo CD | compte de service à jeton (`apiKey`), limité aux Applications du projet `default` et à leurs journaux | — |
-| Runtime `docker` | créer un conteneur sur un daemon Docker équivaut à un accès root à la machine : runtime réservé à un poste ou à une démo (en production, `argocd`). Image non-root ; en démo, pas de socket monté dans Symphony mais un proxy qui n'ouvre que les conteneurs et les images | — |
+| Runtime `docker` | créer un conteneur sur un daemon Docker équivaut à un accès root à la machine : en production, un hôte dédié aux services, piloté à distance en TLS mutuel (certificats client dans le coffre, jamais de port 2375 en clair), ou `argocd`. Image non-root ; en démo, pas de socket monté dans Symphony mais un proxy qui n'ouvre que les conteneurs et les images, et un autre, en lecture seule, pour Traefik | — |
 | Fuite de token | l'auth du registry n'est envoyée qu'au registry qui héberge l'image | — |
 | Injection CI | entrées d'action validées, clés inconnues refusées ; paramètres de stack validés par leur JSON Schema (types, choix, valeurs verrouillées, inconnus refusés) avant d'entrer dans le squelette | — |
 | Webhooks entrants | GitLab : secret partagé (16 caractères min.) comparé en temps constant ; GitHub : signature HMAC-SHA256 du corps ; routes hors `/api/v1`, sans session ; repos réabonnés quand le secret change | — |
@@ -558,6 +606,10 @@ implémentations n'en savent rien.
 | Rechargement de la config par polling (15 s) | simple, sans webhook entrant à exposer pour les repos de la plateforme | webhooks Git |
 | Approbation = attente d'une tâche, au lieu d'un objet à part | même mécanique que l'attente d'une pipeline (reprise au redémarrage, flux SSE, audit) ; la demande garde exactement ce qui sera déployé ; le projet reste occupé, rien ne peut le supprimer ou le redéployer entre-temps | une table de demandes à valider puis convertir en tâche |
 | Lead par groupe de rôle + équipe | même modèle que developer et admin, rien de plus à configurer dans l'annuaire ; marche avec tout fournisseur OIDC | sous-groupe par équipe (`/payments/leads` : dépend de la hiérarchie de l'annuaire), liste de leads dans la configuration (doublonne l'annuaire) |
+| Secrets des applis écrits par Symphony, avec le même AppRole étendu à `apps/*` | l'équipe n'a besoin ni d'accès au coffre ni de savoir s'en servir ; le chemin `apps/<projet>/` est imposé, donc un projet ne lit et n'écrit que les siens ; une identité de moins à gérer | accès direct des équipes au coffre (une politique par équipe à tenir), identifiants d'écriture séparés (plus sûr, une configuration de plus) |
+| Observabilité par convention de labels, requêtes surchargeables dans la fiche | un service des stacks officielles est observé sans rien écrire ; un service existant garde ses métriques et ses labels, sa fiche dit comment les lire ; Symphony lit Prometheus et Loki, il n'en installe ni n'en configure | requêtes déclarées par chaque stack (rien d'implicite, mais chaque stack doit les écrire) ; tableaux Grafana générés |
+| Hôte Docker distant par l'API en TLS mutuel, exposition par labels Traefik | le mode distant officiel de Docker, sans agent ni client SSH à embarquer ; Traefik est le reverse proxy le plus répandu devant Docker, et ses labels suffisent (rien à configurer à chaque service) | SSH (clé et known_hosts à gérer), Caddy (moins répandu), plusieurs hôtes par runtime (un orchestrateur à réécrire) |
+| Providers de métriques et de journaux désignés par runtime | un Prometheus observe un cluster (ou des hôtes Docker) : le runtime est le bon grain | un provider global (faux dès deux clusters) |
 | Notifications par webhooks entrants, un provider par canal | aucune app à installer ni jeton d'API à gérer ; le canal de chaque équipe se choisit dans la configuration, dans Git ; l'URL reste un secret (`secret://`) | API Slack/Teams (app OAuth, jeton bot), canal déclaré dans la fiche du projet (écrite par quiconque a le repo) |
 | Tâches en base, étapes rejouables | une opération longue survit à un redémarrage ; pas de file externe à opérer | Redis, NATS, Temporal (une brique de plus pour un seul binaire) |
 | Webhooks de pipeline + sondage de secours | l'avancement arrive en direct, sans dépendre d'un webhook qui peut se perdre ou ne pas exister (GitHub en local) | sondage seul (lent), webhooks seuls (fragile) |

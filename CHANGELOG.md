@@ -3,7 +3,76 @@
 Les versions suivent [ROADMAP.md](ROADMAP.md). Chaque version publiée a son tag `vX.Y` et son
 image `ghcr.io/clemuscle/symphony:X.Y`.
 
-## v0.15 — L'équipe et la gouvernance
+## Non publié
+
+### Modifié
+- Code démêlé, sans changement de comportement attendu hors correctifs : une
+  configuration est compilée par les mêmes étapes au démarrage, au rechargement et dans
+  `symphony validate` (qui n'invente plus de valeurs de secrets : un provider qui dépend
+  de la valeur d'un secret est signalé « non construit hors ligne ») ; réglages en place
+  remplacés d'un bloc ; étapes des tâches sorties de la couche HTTP (`internal/workflows`) ;
+  un client par forge partagé par son SCM, son CI et son registry ; webhooks entrants
+  décrits par forge ; styles et états partagés dans le front.
+- Le runtime Docker renvoie les statuts communs (`deploying`, `running`, `stopped`,
+  `error`) au lieu de l'état brut du conteneur (`exited`…).
+
+### Modifié (API)
+- `GET /api/v1/providers` renvoie, par section, `{id, type, platform, default}` au lieu
+  d'une liste d'ids ; chaque projet porte `platform` et `links` (repo, pipelines, fiche).
+- `POST /api/v1/sync` répond une fois les fiches et les stacks relues.
+- `?limit=` invalide : 400 (il était ignoré sur certaines routes).
+
+### Corrigé
+- Sécurité : une appli pouvait lire l'environnement de Symphony par un provider de
+  secrets de type `env` déclaré sous un autre id que `env` ; la règle porte sur le type.
+- `spec.system` d'une fiche fournie par une stack se perdait à la création du projet.
+- Une erreur de la base sur la santé d'un projet répondait 404 au lieu de 500.
+- Front : « Créer le projet » restait bloqué sans stack sélectionnée ; une API injoignable
+  au chargement laissait la page blanche.
+- Une seule tâche à la fois par ressource, garanti par le moteur (deux demandes
+  simultanées pouvaient passer).
+
+## v0.16 — Exploiter ses services
+
+### Ajouté
+- **Secrets en self-service** (section `app_secrets`) : l'équipe d'un projet écrit,
+  remplace et supprime ses secrets depuis le panneau du projet, dans Vault ou OpenBao
+  (KV v1 ou v2), sous `apps/<projet>/` ; la référence à citer dans la fiche est donnée,
+  les valeurs ne sont jamais réaffichées ni journalisées. Le panneau montre quelles
+  variables de la fiche citent chaque clé, et signale celles qui citent une clé absente.
+  Routes `GET /api/v1/projects/{nom}/secrets`, `PUT` et `DELETE
+  …/secrets/{secret}` ; audit `secret_put`, `secret_delete` (sans valeur).
+- Supprimer un projet supprime ses secrets (pas ceux d'un projet découvert).
+- Méthodes `ListSecrets`, `PutSecret`, `DeleteSecret` des providers de secrets.
+- Démo : `app_secrets` sur Vault, politique de Symphony en écriture sur `secret/apps/*`.
+- **Observabilité** : providers `observability` (`prometheus`, `loki`), désignés par
+  chaque runtime (clés `metrics`, `logs`). Par environnement, la page du projet montre
+  le trafic, le taux d'erreurs, la latence p99, la disponibilité et les SLO de la fiche
+  (budget d'erreur restant), avec la courbe des requêtes de la dernière heure ; l'équipe
+  lit les journaux du service (erreurs seulement, recherche, profondeur). Routes
+  `GET /api/v1/projects/{nom}/health` et `…/logs`. Par convention, les séries portent
+  `symphony_project` et `symphony_environment` ; la fiche peut changer le sélecteur et
+  les requêtes (annotations `symphony.io/prometheus-…`, `symphony.io/loki-selector`).
+- Runtime `argocd` : les pods portent `symphony/project` et `symphony/environment`, et
+  les annotations de scrape Prometheus quand la fiche déclare ses métriques
+  (`symphony.io/metrics-path`) ; nouvelle valeur `podLabels` du contrat des charts.
+- Stacks : champ `spec.metrics` (chemin des métriques, sous condition), repris dans la
+  fiche ; les stacks officielles exposent de vraies métriques HTTP
+  (`http_requests_total{method,code}`, `http_request_duration_seconds`), sans compter
+  `/healthz` ni `/metrics`.
+- Démo : Prometheus, Loki et Alloy dans k3s ; la variante `api-rest-python-github` est
+  alignée sur la stack officielle.
+- **Runtime Docker pour la production** : hôte distant par l'API Docker en TLS mutuel
+  (`socket: tcp://<hôte>:2376`, `tls_ca`, `tls_cert`, `tls_key` en `secret://`) ;
+  `public_host` pour les URL ; services exposés par le Traefik de l'hôte
+  (`traefik_domain`, `traefik_network`, `traefik_entrypoints`, `traefik_tls`,
+  `traefik_certresolver`, `traefik_port`) : Symphony pose les labels de routage, ne
+  publie plus de port, et l'URL devient `https://<projet>-<env>.<domaine>`. Un runtime
+  par hôte. CI : déploiement sur un `docker:dind` en `--tlsverify`.
+- Démo : Traefik devant le runtime `docker-local` (avec son propre proxy de socket, en
+  lecture seule) ; les services Docker répondent à
+  `http://<projet>-<env>.localhost:8082` (`DOCKER_HTTP_PORT`).
+
 
 ### Ajouté
 - **Rôle `lead`** (viewer < developer < lead < admin), donné par un groupe de rôle
@@ -177,7 +246,7 @@ image `ghcr.io/clemuscle/symphony:X.Y`.
   les variables du groupe, l'image se construit avec un service `docker:dind` (job
   `build-dind`) ; ailleurs, avec le socket du runner comme avant. `docker login` lit le
   mot de passe sur l'entrée standard.
-- Roadmap réécrite d'après [documentation/vision.md](documentation/vision.md) (v0.11 à
+- Roadmap réécrite d'après [docs/vision.md](docs/vision.md) (v0.11 à
   v0.17, puis v1.0).
 
 ## v0.10 — Finitions

@@ -1,0 +1,87 @@
+{
+  "items": [
+    {
+      "status": "backlog",
+      "id": "US-1",
+      "title": "Spike H3 : montée Helm depuis le dernier tag publié, en CI",
+      "why": "H3 (montée sans étape manuelle) est à tester ; R2 : une montée peut casser une installation. Son verdict conditionne tout le lot.",
+      "acceptance_criteria": [
+        "QUAND la CI s'exécute, le système DOIT installer par Helm sur kind l'image du dernier tag publié sur GHCR puis la remplacer par l'image de la version courante en changeant seulement le tag (C3, H3).",
+        "QUAND la montée est faite, le système DOIT appliquer les migrations sans intervention et Symphony DOIT répondre prêt (C3).",
+        "SI la montée échoue, ALORS la CI DOIT échouer en montrant les logs de migration (R2).",
+        "QUAND le spike est terminé, le verdict sur H3 (tenue ou non, causes) DOIT être consigné pour l'architecte et l'humain (H3)."
+      ],
+      "priority": 1,
+      "spec": "specs/001-montee-de-version/spec.md",
+      "component": "livraison",
+      "dependencies": []
+    },
+    {
+      "status": "backlog",
+      "id": "US-2",
+      "title": "Les données survivent à la montée Helm",
+      "why": "C3 exige de vérifier les données, pas seulement que le pod démarre : une migration qui perd des données casse la confiance (R2).",
+      "acceptance_criteria": [
+        "QUAND la version précédente est installée, le système DOIT y créer un jeu de données minimal représentatif (projets, audit, historique de déploiements) (C3).",
+        "QUAND la montée est faite, ce jeu DOIT être retrouvé identique par l'API (C3).",
+        "SI une donnée manque ou diffère après la montée, ALORS la CI DOIT échouer en nommant la donnée (R2)."
+      ],
+      "priority": 2,
+      "dependencies": [
+        "US-1"
+      ],
+      "spec": "specs/001-montee-de-version/spec.md",
+      "component": "livraison"
+    },
+    {
+      "status": "backlog",
+      "id": "US-3",
+      "title": "Montée testée en Compose (quickstart) avec vérification des données",
+      "why": "C3 vise Compose ET Helm ; le quickstart est l'installation des PME sans Kubernetes.",
+      "acceptance_criteria": [
+        "QUAND la CI s'exécute, le système DOIT démarrer le quickstart Compose avec l'image du dernier tag publié, y créer le jeu de données de US-2, puis changer seulement le tag de l'image vers la version courante (C3).",
+        "QUAND la montée est faite, les migrations DOIVENT s'appliquer seules, Symphony DOIT répondre prêt et le jeu de données DOIT être retrouvé (C3).",
+        "SI la montée ou la vérification échoue, ALORS la CI DOIT échouer avec les logs (R2)."
+      ],
+      "priority": 3,
+      "dependencies": [
+        "US-2"
+      ],
+      "spec": "specs/001-montee-de-version/spec.md",
+      "component": "livraison"
+    },
+    {
+      "status": "backlog",
+      "id": "US-4",
+      "title": "Retour arrière par le seul tag testé en CI",
+      "why": "Exploitation : une migration reste compatible avec la version précédente au moins une version, donc retour vN+1 → vN par le tag seul.",
+      "acceptance_criteria": [
+        "QUAND la montée de la version précédente à la courante est faite, le système DOIT remettre le tag de la version précédente sans autre action, en Helm et en Compose (Exploitation).",
+        "QUAND le retour est fait, Symphony DOIT répondre prêt et le jeu de données DOIT rester lisible (Exploitation).",
+        "SI le retour par le tag échoue, ALORS la CI DOIT échouer sauf si les notes de version (CHANGELOG) de la version courante annoncent que le retour passe par la restauration de la sauvegarde (Exploitation)."
+      ],
+      "priority": 4,
+      "dependencies": [
+        "US-3"
+      ],
+      "spec": "specs/001-montee-de-version/spec.md",
+      "component": "livraison"
+    },
+    {
+      "status": "backlog",
+      "id": "US-5",
+      "title": "Une migration incompatible avec la précédente est annoncée dans le CHANGELOG",
+      "why": "Exploitation : si le retour par le tag est impossible, l'administrateur doit le savoir avant de monter, pas après (R2).",
+      "acceptance_criteria": [
+        "QUAND une version contient une migration incompatible avec la version précédente, le CHANGELOG de cette version DOIT l'annoncer et indiquer que le retour passe par la restauration de la sauvegarde (Exploitation).",
+        "SI une migration est incompatible et que le CHANGELOG ne l'annonce pas, ALORS la CI DOIT échouer avant la release (Exploitation, R2)."
+      ],
+      "priority": 5,
+      "dependencies": [
+        "US-4"
+      ],
+      "spec": "specs/001-montee-de-version/spec.md",
+      "component": "livraison"
+    }
+  ]
+}

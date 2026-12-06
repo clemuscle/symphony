@@ -28,7 +28,7 @@
 #   Slack (approbations, déploiements) ; sans lui, la cloche de Symphony.
 # Ports réglables : GITLAB_PORT=18929 REGISTRY_PORT=15050 GITLAB_SSH_PORT=12224 \
 #   SYMPHONY_PORT=18080 KEYCLOAK_PORT=18180 VAULT_PORT=18200 K8S_HTTP_PORT=18081 \
-#   ARGOCD_PORT=18088 K8S_API_PORT=16443 ./demo/up.sh
+#   ARGOCD_PORT=18088 K8S_API_PORT=16443 DOCKER_HTTP_PORT=18082 ./demo/up.sh
 # Arrêt : ./demo/down.sh
 
 set -euo pipefail
@@ -46,6 +46,9 @@ done
 ARGOCD_VERSION=v3.1.8
 ESO_CHART_VERSION=2.11.0
 CNPG_CHART_VERSION=0.29.1
+PROMETHEUS_CHART_VERSION=29.35.0
+LOKI_CHART_VERSION=7.3.0
+ALLOY_CHART_VERSION=1.13.0
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 info() { echo -e "${BLUE}[démo]${NC} $*"; }
@@ -62,6 +65,7 @@ SYMPHONY_PORT=${SYMPHONY_PORT:-$(saved SYMPHONY_PORT)}; SYMPHONY_PORT=${SYMPHONY
 KEYCLOAK_PORT=${KEYCLOAK_PORT:-$(saved KEYCLOAK_PORT)}; KEYCLOAK_PORT=${KEYCLOAK_PORT:-8180}
 VAULT_PORT=${VAULT_PORT:-$(saved VAULT_PORT)}; VAULT_PORT=${VAULT_PORT:-8200}
 K8S_HTTP_PORT=${K8S_HTTP_PORT:-$(saved K8S_HTTP_PORT)}; K8S_HTTP_PORT=${K8S_HTTP_PORT:-8081}
+DOCKER_HTTP_PORT=${DOCKER_HTTP_PORT:-$(saved DOCKER_HTTP_PORT)}; DOCKER_HTTP_PORT=${DOCKER_HTTP_PORT:-8082}
 ARGOCD_PORT=${ARGOCD_PORT:-$(saved ARGOCD_PORT)}; ARGOCD_PORT=${ARGOCD_PORT:-8088}
 K8S_API_PORT=${K8S_API_PORT:-$(saved K8S_API_PORT)}; K8S_API_PORT=${K8S_API_PORT:-6443}
 SYMPHONY_IMAGE=${SYMPHONY_IMAGE:-$(saved SYMPHONY_IMAGE)}; SYMPHONY_IMAGE=${SYMPHONY_IMAGE:-ghcr.io/clemuscle/symphony:latest}
@@ -99,6 +103,7 @@ SYMPHONY_PORT=${SYMPHONY_PORT}
 KEYCLOAK_PORT=${KEYCLOAK_PORT}
 VAULT_PORT=${VAULT_PORT}
 K8S_HTTP_PORT=${K8S_HTTP_PORT}
+DOCKER_HTTP_PORT=${DOCKER_HTTP_PORT}
 ARGOCD_PORT=${ARGOCD_PORT}
 K8S_API_PORT=${K8S_API_PORT}
 SYMPHONY_IMAGE=${SYMPHONY_IMAGE}
@@ -139,7 +144,7 @@ fi
 # Un port pris par autre chose que la démo elle-même = conflit
 running=$($COMPOSE ps --services --status running 2>/dev/null || true)
 if [ -z "$running" ] && command -v ss >/dev/null 2>&1; then
-  vars="GITLAB_PORT REGISTRY_PORT GITLAB_SSH_PORT SYMPHONY_PORT KEYCLOAK_PORT VAULT_PORT"
+  vars="GITLAB_PORT REGISTRY_PORT GITLAB_SSH_PORT SYMPHONY_PORT KEYCLOAK_PORT VAULT_PORT DOCKER_HTTP_PORT"
   [ "$K8S" = true ] && vars="$vars K8S_HTTP_PORT ARGOCD_PORT K8S_API_PORT"
   for v in $vars; do
     p=${!v}
@@ -432,6 +437,142 @@ spec:
   createNamespace: true
 EOF
   ok "CloudNativePG ${CNPG_CHART_VERSION} en cours d'installation"
+
+  # Observabilité : Prometheus scrute les pods annotés prometheus.io/scrape
+  # (posées par Symphony quand la fiche déclare ses métriques) et reprend
+  # leurs labels (symphony/project → symphony_project) ; Alloy envoie à Loki
+  # les journaux des pods des services, lus dans /var/log/pods (par sondage :
+  # suivre les journaux par l'API épuise vite les instances inotify d'une
+  # machine qui fait tourner beaucoup de conteneurs). Symphony les lit sur les
+  # NodePort 30090 (Prometheus) et 30100 (Loki).
+  kube apply -f - >/dev/null <<EOF
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: prometheus
+  namespace: kube-system
+spec:
+  repo: https://prometheus-community.github.io/helm-charts
+  chart: prometheus
+  version: ${PROMETHEUS_CHART_VERSION}
+  targetNamespace: monitoring
+  createNamespace: true
+  valuesContent: |-
+    alertmanager: {enabled: false}
+    kube-state-metrics: {enabled: false}
+    prometheus-node-exporter: {enabled: false}
+    prometheus-pushgateway: {enabled: false}
+    configmapReload: {prometheus: {enabled: false}}
+    server:
+      retention: 7d
+      global: {scrape_interval: 15s, evaluation_interval: 15s}
+      persistentVolume: {enabled: false}
+      service: {type: NodePort, nodePort: 30090}
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: loki
+  namespace: kube-system
+spec:
+  repo: https://grafana.github.io/helm-charts
+  chart: loki
+  version: ${LOKI_CHART_VERSION}
+  targetNamespace: monitoring
+  createNamespace: true
+  valuesContent: |-
+    deploymentMode: SingleBinary
+    loki:
+      auth_enabled: false
+      commonConfig: {replication_factor: 1}
+      storage: {type: filesystem}
+      schemaConfig:
+        configs:
+          - from: "2024-04-01"
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index: {prefix: loki_index_, period: 24h}
+    singleBinary:
+      replicas: 1
+      persistence: {size: 1Gi} # stockage local de k3s (local-path)
+    backend: {replicas: 0}
+    read: {replicas: 0}
+    write: {replicas: 0}
+    chunksCache: {enabled: false}
+    resultsCache: {enabled: false}
+    gateway: {enabled: false}
+    lokiCanary: {enabled: false}
+    test: {enabled: false}
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: alloy
+  namespace: kube-system
+spec:
+  repo: https://grafana.github.io/helm-charts
+  chart: alloy
+  version: ${ALLOY_CHART_VERSION}
+  targetNamespace: monitoring
+  createNamespace: true
+  valuesContent: |-
+    controller: {type: daemonset}
+    alloy:
+      mounts: {varlog: true}
+      configMap:
+        content: |-
+          discovery.kubernetes "pods" {
+            role = "pod"
+          }
+          discovery.relabel "symphony" {
+            targets = discovery.kubernetes.pods.targets
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_symphony_project"]
+              regex         = ".+"
+              action        = "keep"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_symphony_project"]
+              target_label  = "symphony_project"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_symphony_environment"]
+              target_label  = "symphony_environment"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_namespace"]
+              target_label  = "namespace"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_name"]
+              target_label  = "pod"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+              separator     = "/"
+              target_label  = "__path__"
+              replacement   = "/var/log/pods/*\$1/*.log"
+            }
+          }
+          local.file_match "pods" {
+            path_targets = discovery.relabel.symphony.output
+          }
+          loki.source.file "pods" {
+            targets    = local.file_match.pods.targets
+            forward_to = [loki.process.cri.receiver]
+          }
+          loki.process "cri" {
+            stage.cri {}
+            forward_to = [loki.write.default.receiver]
+          }
+          loki.write "default" {
+            endpoint {
+              url = "http://loki.monitoring:3100/loki/api/v1/push"
+            }
+          }
+EOF
+  ok "Prometheus ${PROMETHEUS_CHART_VERSION}, Loki ${LOKI_CHART_VERSION} et Alloy ${ALLOY_CHART_VERSION} en cours d'installation"
 else
   warn "Sans Kubernetes (--no-k8s) : seul le runtime docker-local est utilisable"
 fi
@@ -471,13 +612,14 @@ put_secret symphony/notifications --arg webhook_url "${SLACK_WEBHOOK_URL:-https:
 # Secret d'application (démo) : référencé par la fiche de payment-api
 put_secret apps/payment-api/db --arg password "$APP_DB_PASSWORD"
 
-# AppRole de Symphony : lecture seule de secret/symphony/* (ses jetons) et de
-# secret/apps/* (secrets des applis, résolus au déploiement sur Docker)
+# AppRole de Symphony : lecture seule de secret/symphony/* (ses jetons) ;
+# secret/apps/* en lecture (secrets des applis, résolus au déploiement sur
+# Docker) et en écriture (les équipes y écrivent depuis Symphony, app_secrets)
 approle_login() {
   jq -n --arg r "$VAULT_ROLE_ID" --arg s "$VAULT_SECRET_ID" '{role_id: $r, secret_id: $s}' \
     | curl -sf --data @- "$VAULT_URL/v1/auth/approle/login" | jq -e .auth.client_token >/dev/null 2>&1
 }
-jq -n '{policy: "path \"secret/data/symphony/*\" { capabilities = [\"read\"] }\npath \"secret/data/apps/*\" { capabilities = [\"read\"] }"}' \
+jq -n '{policy: "path \"secret/data/symphony/*\" { capabilities = [\"read\"] }\npath \"secret/data/apps/*\" { capabilities = [\"create\", \"read\", \"update\", \"delete\"] }\npath \"secret/metadata/apps/*\" { capabilities = [\"list\", \"read\", \"delete\"] }"}' \
   | vault -X PUT --data @- "$VAULT_URL/v1/sys/policies/acl/symphony" >/dev/null
 if [ -n "$VAULT_ROLE_ID" ] && approle_login; then
   ok "AppRole de Symphony déjà en place"
@@ -490,7 +632,7 @@ else
   VAULT_SECRET_ID=$(vault -X POST "$VAULT_URL/v1/auth/approle/role/symphony/secret-id" | jq -r '.data.secret_id // empty')
   [ -n "$VAULT_ROLE_ID" ] && [ -n "$VAULT_SECRET_ID" ] && approle_login || fail "création de l'AppRole de Symphony impossible"
   write_env
-  ok "AppRole de Symphony créé (lecture de secret/symphony/*)"
+  ok "AppRole de Symphony créé (lecture de secret/symphony/*, secrets des applis sous secret/apps/*)"
 fi
 ok "Vault prêt : $VAULT_URL (secrets de Symphony sous secret/symphony/, des applis sous secret/apps/)"
 
@@ -538,6 +680,32 @@ EOF
   kube -n cnpg-system rollout status deployment/cloudnative-pg --timeout=300s >/dev/null \
     || fail "CloudNativePG ne démarre pas"
   ok "CloudNativePG prêt (bases PostgreSQL de l'infra des stacks)"
+
+  # Loki sur un NodePort, pour Symphony (le chart n'en propose pas en mono-binaire)
+  kube apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki-nodeport
+  namespace: monitoring
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: single-binary
+  ports:
+    - {name: http, port: 3100, targetPort: 3100, nodePort: 30100}
+EOF
+  for i in $(seq 60); do
+    kube -n monitoring get deployment/prometheus-server statefulset/loki daemonset/alloy >/dev/null 2>&1 && break
+    [ "$i" = 60 ] && fail "Prometheus, Loki ou Alloy ne s'installent pas : kubectl -n monitoring get pods"
+    sleep 5
+  done
+  kube -n monitoring rollout status deployment/prometheus-server --timeout=300s >/dev/null \
+    && kube -n monitoring rollout status statefulset/loki --timeout=300s >/dev/null \
+    && kube -n monitoring rollout status daemonset/alloy --timeout=300s >/dev/null \
+    || fail "Prometheus, Loki ou Alloy ne démarrent pas : kubectl -n monitoring get pods"
+  ok "Observabilité prête (Prometheus et Loki pour les services sur Kubernetes)"
 fi
 
 # ── 7. Symphony ───────────────────────────────────────────────────────────────
@@ -585,6 +753,7 @@ if [ "$K8S" = true ]; then
 EOF
 fi
 cat <<EOF
+  Services   http://<service>-<env>.localhost:$DOCKER_HTTP_PORT   (runtime docker-local, Traefik)
   Métriques  $SYMPHONY_URL/metrics
 
   Scénario : demo/SCENARIO.md      Arrêt : ./demo/down.sh

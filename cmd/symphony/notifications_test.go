@@ -33,8 +33,8 @@ func TestBuildNotifications(t *testing.T) {
 		Default: []string{},
 	}
 	_, err = buildNotifications(cfg, providers)
-	for _, want := range []string{"notifications.url", `canal "slack-inconnu" absent`, "notifications.teams.team-identity : au moins un canal",
-		"notifications.default : au moins un canal"} {
+	for _, want := range []string{"url \"symphony.test\"", `canal "slack-inconnu" absent`, "teams.team-identity : au moins un canal",
+		"default : au moins un canal"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("erreur = %v, attendu %q", err, want)
 		}

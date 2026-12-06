@@ -117,9 +117,9 @@ func Middleware(next http.Handler) http.Handler {
 }
 
 // ObserveProviderCall mesure un appel de provider
-func ObserveProviderCall(kind, provider, method string, start time.Time, err error) {
+func ObserveProviderCall(kind, provider, method string, start time.Time, failed bool) {
 	result := "ok"
-	if err != nil {
+	if failed {
 		result = "error"
 	}
 	providerCalls.WithLabelValues(kind, provider, method, result).Inc()

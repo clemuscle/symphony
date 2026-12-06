@@ -25,6 +25,10 @@ func TestEcrituresSerialiseesParRepo(t *testing.T) {
 		}
 		defer inFlight.Add(-1)
 		time.Sleep(5 * time.Millisecond)
+		if r.Method == "HEAD" { // existence d'un fichier : absent
+			w.WriteHeader(404)
+			return
+		}
 		writes.Add(1)
 		switch r.Method {
 		case "DELETE":

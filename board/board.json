@@ -1,0 +1,75 @@
+{
+  "wip_limit": 3,
+  "events": [
+    {
+      "ts": "2026-12-06T21:11:08.803Z",
+      "type": "note",
+      "actor": "po",
+      "us": "US-1",
+      "note": "US créée"
+    },
+    {
+      "ts": "2026-12-06T21:11:08.857Z",
+      "type": "note",
+      "actor": "po",
+      "us": "US-2",
+      "note": "US créée"
+    },
+    {
+      "ts": "2026-12-06T21:11:08.909Z",
+      "type": "note",
+      "actor": "po",
+      "us": "US-3",
+      "note": "US créée"
+    },
+    {
+      "ts": "2026-12-06T21:11:08.961Z",
+      "type": "note",
+      "actor": "po",
+      "us": "US-4",
+      "note": "US créée"
+    },
+    {
+      "ts": "2026-12-06T21:11:09.020Z",
+      "type": "note",
+      "actor": "po",
+      "us": "US-5",
+      "note": "US créée"
+    },
+    {
+      "ts": "2026-12-06T21:22:43.130Z",
+      "type": "note",
+      "actor": "architect",
+      "us": "US-1",
+      "note": "maj component,dependencies"
+    },
+    {
+      "ts": "2026-12-06T21:22:43.173Z",
+      "type": "note",
+      "actor": "architect",
+      "us": "US-2",
+      "note": "maj component,dependencies"
+    },
+    {
+      "ts": "2026-12-06T21:22:43.213Z",
+      "type": "note",
+      "actor": "architect",
+      "us": "US-3",
+      "note": "maj component,dependencies"
+    },
+    {
+      "ts": "2026-12-06T21:22:43.254Z",
+      "type": "note",
+      "actor": "architect",
+      "us": "US-4",
+      "note": "maj component,dependencies"
+    },
+    {
+      "ts": "2026-12-06T21:22:43.295Z",
+      "type": "note",
+      "actor": "architect",
+      "us": "US-5",
+      "note": "maj component,dependencies"
+    }
+  ]
+}

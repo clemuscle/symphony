@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { can, canApprove, canOperate, session } from './session'
 import type { User } from '../types'
 
@@ -39,5 +39,17 @@ describe('droits dans l\'UI (mêmes règles que le serveur)', () => {
     expect(canApprove('team-payments')).toBe(false)
     session.user = user('admin', [])
     expect(canApprove('team-identity')).toBe(true)
+  })
+})
+
+describe('chargement de la session', () => {
+  it('dit que Symphony ne répond pas au lieu de laisser la page vide', async () => {
+    const { api } = await import('../api')
+    const { loadSession } = await import('./session')
+    const me = vi.spyOn(api, 'me').mockRejectedValueOnce(new Error('Network Error'))
+    await loadSession()
+    expect(session.loaded).toBe(false)
+    expect(session.error).toBe('Network Error')
+    me.mockRestore()
   })
 })

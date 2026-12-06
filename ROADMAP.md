@@ -3,7 +3,7 @@
 Symphony est né comme un projet de portfolio : une IDP qu'un recruteur tech ou un lead
 DevOps évalue en quelques minutes. Depuis la v0.10, **le produit passe avant la
 vitrine** : la v1.0 doit pouvoir être adoptée par de vraies équipes. Le cap et les
-décisions qui y mènent sont dans [documentation/vision.md](documentation/vision.md) :
+décisions qui y mènent sont dans [docs/vision.md](docs/vision.md) :
 
 > **Symphony, c'est un Cycloid open source qui s'administre comme un Backstage facile.**
 
@@ -297,11 +297,17 @@ précédente.
 
 ## v0.16 — Exploiter ses services
 
-- [ ] Secrets en self-service (Vault ou OpenBao, Secrets Kubernetes / SOPS), écrits sous
-      `apps/<projet>/` et jamais réaffichés
-- [ ] Provider d'observabilité (Prometheus, Loki) : état, erreurs, latence et SLO par
+- [x] Secrets en self-service (Vault ou OpenBao), écrits sous `apps/<projet>/` et jamais
+      réaffichés ; Secrets Kubernetes / SOPS quand un utilisateur tout Kubernetes le demandera
+- [x] Provider d'observabilité (Prometheus, Loki) : état, erreurs, latence et SLO par
       service et environnement
-- [ ] Runtime Docker prêt pour la production : hôtes distants, TLS, reverse proxy
+- [x] Runtime Docker prêt pour la production : hôtes distants, TLS, reverse proxy
+
+Fini quand : dans la démo, une équipe écrit un secret de son appli sans accès au coffre et
+le retrouve dans son service ; la page d'un projet montre le trafic, les erreurs, la
+latence et les SLO de chaque environnement sur Kubernetes, et ses journaux ; un service
+sur Docker répond derrière Traefik à son nom, et un hôte Docker distant se pilote en TLS
+mutuel (vérifié par la CI).
 
 ## v0.17 — Prêt à être adopté
 
@@ -325,6 +331,13 @@ mettre à jour et s'y fier sans lire son code.
 - [ ] Sécurité revue : droits par route, dépendances surveillées (Dependabot,
       govulncheck), politique de signalement des failles
 - [ ] Au moins une installation par un bêta-testeur, et ses retours traités
+
+## Après la v1.0
+
+- Règles d'alerte Prometheus et tableau de bord Grafana livrés dans le chart
+- Infra par OpenTofu / Terraform, appliquée par la CI du repo
+- Runtime Kubernetes direct (API Kubernetes et service account)
+- Stacks officielles AWS et clouds français ou européens (Scaleway, OVHcloud)
 
 ## Hors périmètre
 

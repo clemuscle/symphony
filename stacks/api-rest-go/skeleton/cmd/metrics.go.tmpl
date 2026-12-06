@@ -1,16 +1,97 @@
 package main
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
 
-// Métriques Prometheus (format texte simple), créé par le paramètre metrics
-// de la stack
+// Métriques Prometheus (format texte, sans dépendance), créé par le paramètre
+// metrics de la stack : requêtes par méthode et code de réponse, et durée des
+// requêtes. Symphony en tire le taux d'erreurs, la latence p99 et les SLO.
+// /healthz et les métriques elles-mêmes ne sont pas comptées.
+
+// buckets : bornes de l'histogramme des durées, en secondes
+var buckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
+
+var stats = struct {
+	sync.Mutex
+	requests map[string]uint64 // "méthode code" → nombre
+	counts   []uint64          // par borne de buckets (cumulé au rendu)
+	sum      float64
+	total    uint64
+}{requests: map[string]uint64{}, counts: make([]uint64, len(buckets))}
+
 func init() {
 	routes = append(routes, func(mux *http.ServeMux) {
-		mux.HandleFunc("{{params.metrics_path}}", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/plain")
-			w.Write([]byte("# HELP http_requests_total Total HTTP requests\n"))
-			w.Write([]byte("# TYPE http_requests_total counter\n"))
-			w.Write([]byte("http_requests_total 0\n"))
-		})
+		mux.HandleFunc("{{params.metrics_path}}", writeMetrics)
 	})
+	middlewares = append(middlewares, countRequests)
+}
+
+// statusWriter retient le code de la réponse
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.code = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func countRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || r.URL.Path == "{{params.metrics_path}}" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		d := time.Since(start).Seconds()
+
+		stats.Lock()
+		defer stats.Unlock()
+		stats.requests[r.Method+" "+strconv.Itoa(sw.code)]++
+		stats.sum += d
+		stats.total++
+		for i, b := range buckets {
+			if d <= b {
+				stats.counts[i]++
+				break
+			}
+		}
+	})
+}
+
+func writeMetrics(w http.ResponseWriter, r *http.Request) {
+	stats.Lock()
+	defer stats.Unlock()
+	var b strings.Builder
+	b.WriteString("# HELP http_requests_total Total HTTP requests\n# TYPE http_requests_total counter\n")
+	keys := make([]string, 0, len(stats.requests))
+	for k := range stats.requests {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		method, code, _ := strings.Cut(k, " ")
+		fmt.Fprintf(&b, "http_requests_total{method=%q,code=%q} %d\n", method, code, stats.requests[k])
+	}
+	b.WriteString("# HELP http_request_duration_seconds HTTP request duration\n# TYPE http_request_duration_seconds histogram\n")
+	var cumulative uint64
+	for i, le := range buckets {
+		cumulative += stats.counts[i]
+		fmt.Fprintf(&b, "http_request_duration_seconds_bucket{le=%q} %d\n", strconv.FormatFloat(le, 'f', -1, 64), cumulative)
+	}
+	fmt.Fprintf(&b, "http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", stats.total)
+	fmt.Fprintf(&b, "http_request_duration_seconds_sum %g\n", stats.sum)
+	fmt.Fprintf(&b, "http_request_duration_seconds_count %d\n", stats.total)
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	w.Write([]byte(b.String()))
 }

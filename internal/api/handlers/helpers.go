@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/database"
@@ -63,4 +65,24 @@ func audit(db *database.DB, r *http.Request, action, resource string, details ma
 	if err := db.LogAudit(action, resource, details, userID(r), ip); err != nil {
 		slog.Warn("audit", "action", action, "error", err)
 	}
+}
+
+// Healthz : le serveur répond (sonde de vie, HEALTHCHECK de l'image)
+func Healthz(w http.ResponseWriter, _ *http.Request) {
+	respond(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// queryLimit : le paramètre ?limit= (def s'il est absent), entre 1 et max ;
+// 400 écrit s'il est invalide
+func queryLimit(w http.ResponseWriter, r *http.Request, def, max int) (int, bool) {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > max {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("limit invalide (1 à %d)", max))
+		return 0, false
+	}
+	return n, true
 }

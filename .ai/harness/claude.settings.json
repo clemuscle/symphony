@@ -1,0 +1,18 @@
+{
+  "env": { "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "3" },
+  "permissions": {
+    "allow": [
+      "Bash(node scripts/board.mjs:*)", "Bash(node scripts/vision.mjs check)", "Bash(node scripts/vision.mjs status)", "Bash(just:*)", "Bash(bash scripts/hooks/*)", "Bash(bash scripts/ci.sh:*)",
+      "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git add:*)", "Bash(git commit:*)",
+      "Bash(git switch:*)", "Bash(git checkout -b:*)", "Bash(git fetch:*)", "Bash(git rebase origin/main)", "Bash(git push -u origin:*)",
+      "Bash(gh run list:*)", "Bash(gh run view:*)", "Bash(gh run watch:*)", "Bash(gh run rerun:*)",
+      "Bash(gh pr create:*)", "Bash(gh pr view:*)", "Bash(gh pr checks:*)", "Bash(gh pr edit:*)", "Bash(gh pr comment:*)",
+      "Bash(glab ci:*)", "Bash(glab mr create:*)", "Bash(glab mr view:*)", "Bash(glab mr update:*)", "Bash(glab mr note:*)"
+    ],
+    "deny": ["Read(.env)", "Read(.env.*)", "Read(**/*.tfstate)", "Edit(board/*.json)", "Edit(docs/.vision.lock)", "Edit(.ai/graph.json)"]
+  },
+  "hooks": {
+    "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "bash scripts/hooks/guard.sh" }] }],
+    "SubagentStop": [{ "matcher": "dev", "hooks": [{ "type": "command", "command": "bash scripts/hooks/dod-gate.sh" }] }]
+  }
+}

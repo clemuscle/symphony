@@ -1,0 +1,6 @@
+# Faux positifs vérifiés le 2026-12-06 : valeurs de test (tests Go) et SESSION_SECRET factice du chart e2e (kind).
+5ea816d60b7a6b360f90a418eb95975f23521c1a:cmd/symphony/secrets_test.go:generic-api-key:248
+ad12d04743735a62713c87c0fbd29451bdc44e66:deploy/helm/e2e/postgres.yaml:generic-api-key:7
+cbba0ebb63ef7e225f48d98af99a74e0729ac179:cmd/symphony/main_test.go:generic-api-key:185
+faa7e6e347d88ef31c9d7f4c74f11aefd78c8097:cmd/symphony/secrets_test.go:generic-api-key:38
+f35c3c4e48cc403f6cb9fc9fa6ad08326a59270d:cmd/symphony/main_test.go:generic-api-key:181

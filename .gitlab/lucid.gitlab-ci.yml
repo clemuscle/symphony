@@ -1,0 +1,36 @@
+# CI de lucid pour GitLab, incluse par .gitlab-ci.yml (ancré par l'installeur). Remplacé à chaque update :
+# setup du projet → recette `ci-setup` du justfile ; autre image → redéfinis `image:` de lucid:check dans .gitlab-ci.yml.
+# Definition of Done (just check) sur chaque MR et sur main ; scan CVE sur pipeline planifiée (CI/CD → Schedules).
+# Déploiements (merge → non-prod, tag → prod avec when: manual + environnement protégé) : skill `delivery`.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  auto_cancel:
+    on_new_commit: interruptible
+
+.lucid:
+  image: node:22-bookworm # épingle par digest dans le projet
+  interruptible: true
+  timeout: 20m
+  variables:
+    GIT_DEPTH: 0
+  before_script:
+    - curl -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin
+    - curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.77.0/contrib/install.sh | sh -s -- -b /usr/local/bin v0.77.0
+    - curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar xz -C /usr/local/bin gitleaks
+    - if just --summary | tr ' ' '\n' | grep -qx ci-setup; then just ci-setup; fi
+
+lucid:check:
+  extends: .lucid
+  script: [just check]
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+lucid:scan:
+  extends: .lucid
+  script: [just scan]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"

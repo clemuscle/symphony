@@ -65,3 +65,12 @@ func ResolveSecret(value string, lookup SecretLookup) (string, error) {
 	}
 	return v, nil
 }
+
+// Secrets des applis : ceux d'un projet sont sous apps/<projet>/, écrits par
+// son équipe (self-service) et seuls lisibles par ses déploiements
+
+// AppSecretsPrefix : le dossier des secrets du projet
+func AppSecretsPrefix(project string) string { return "apps/" + project }
+
+// AppSecretPath : le chemin du secret name du projet
+func AppSecretPath(project, name string) string { return AppSecretsPrefix(project) + "/" + name }

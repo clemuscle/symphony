@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/clemuscle/symphony/internal/auth"
-	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/config"
-	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/webhook"
 )
 
@@ -66,18 +64,19 @@ webhooks:
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers, resolved, err := buildProviders(cfg)
+	providers, resolved, err := buildConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := providers.ListSecrets(); strings.Join(got, ",") != "env,vault" {
+	if got := providers.List("secrets"); strings.Join(got, ",") != "env,vault" {
 		t.Errorf("secrets = %v", got)
 	}
 	if resolved.Providers.SCM[0].Config["token"] != "glpat-vault" {
 		t.Error("token du SCM non résolu")
 	}
 	// Le CI reprend le jeton du SCM scm_ref
-	if got, _ := tokenOf(resolved.Providers.CI[0], resolved); got != "glpat-vault" {
+	b := &builder{scms: map[string]config.ProviderDef{"gitlab": resolved.Providers.SCM[0]}}
+	if got, _ := b.token(resolved.Providers.CI[0]); got != "glpat-vault" {
 		t.Errorf("jeton du CI = %q", got)
 	}
 	if s, err := buildWebhooks(resolved); err != nil || s.Secret != "0123456789abcdef0123" {
@@ -90,17 +89,17 @@ webhooks:
 
 	// Secret introuvable : configuration refusée
 	cfg.Providers.SCM[0].Config["token"] = "secret://vault/symphony/absent#token"
-	if _, _, err := buildProviders(cfg); err == nil || !strings.Contains(err.Error(), "secret://vault/symphony/absent#token") {
+	if _, _, err := buildConfig(cfg); err == nil || !strings.Contains(err.Error(), "secret://vault/symphony/absent#token") {
 		t.Errorf("erreur = %v", err)
 	}
 	// Provider de secrets inconnu, id réservé
 	cfg.Providers.SCM[0].Config["token"] = "secret://autre/x"
-	if _, _, err := buildProviders(cfg); err == nil {
+	if _, _, err := buildConfig(cfg); err == nil {
 		t.Error("provider de secrets inconnu accepté")
 	}
 	cfg.Providers.SCM[0].Config["token"] = "secret://vault/symphony/gitlab#token"
 	cfg.Providers.Secrets[0].ID = "env"
-	if _, _, err := buildProviders(cfg); err == nil {
+	if _, _, err := buildConfig(cfg); err == nil {
 		t.Error("id env accepté pour un provider de secrets")
 	}
 }
@@ -127,7 +126,7 @@ auth:
   roles:
     viewer: [symphony-viewers]
 `))
-	providers, resolved, err := buildProviders(cfg)
+	providers, resolved, err := buildConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,22 +165,7 @@ providers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers, resolved, err := buildProviders(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	codec, _, _ := auth.NewCodec("")
-	w := &configWatcher{
-		source:      source,
-		providers:   providers,
-		syncer:      gitops.NewSyncer(providers, catalogue.NewStore(), func() ([]gitops.ProjectRef, error) { return nil, nil }, ""),
-		stacks:      gitops.NewStackLoader(providers, nil, gitops.StackSource{Repo: "root/stacks", Branch: "main", Path: "stacks"}),
-		security:    auth.NewHolder(&auth.Policy{}),
-		webhooks:    webhook.NewHolder(nil),
-		codec:       codec,
-		last:        raw,
-		fingerprint: fingerprint(resolved),
-	}
+	w := newTestWatcher(t, source, cfg, raw)
 	first := w.fingerprint
 
 	w.check() // rien n'a changé
@@ -226,25 +210,9 @@ webhooks:
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers, resolved, err := buildProviders(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hooks, _ := buildWebhooks(resolved)
-	codec, _, _ := auth.NewCodec("")
+	w := newTestWatcher(t, source, cfg, raw)
 	got := make(chan string, 1)
-	w := &configWatcher{
-		source:      source,
-		providers:   providers,
-		syncer:      gitops.NewSyncer(providers, catalogue.NewStore(), func() ([]gitops.ProjectRef, error) { return nil, nil }, ""),
-		stacks:      gitops.NewStackLoader(providers, nil, gitops.StackSource{Repo: "root/stacks", Branch: "main", Path: "stacks"}),
-		security:    auth.NewHolder(&auth.Policy{}),
-		webhooks:    webhook.NewHolder(hooks),
-		codec:       codec,
-		last:        raw,
-		fingerprint: fingerprint(resolved),
-		resubscribe: func(s *webhook.Settings) { got <- s.Secret },
-	}
+	w.resubscribe = func(s *webhook.Settings) { got <- s.Secret }
 	data["symphony/webhook"] = `{"secret":"second-secret-5678"}`
 	w.check()
 	select {

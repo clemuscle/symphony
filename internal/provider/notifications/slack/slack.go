@@ -44,7 +44,7 @@ func (p *Provider) Notify(n provider.Notification) error {
 		b.WriteString("\n" + escape(n.Text))
 	}
 	if n.URL != "" {
-		b.WriteString("\n<" + n.URL + "|Ouvrir dans Symphony>")
+		b.WriteString("\n<" + n.URL + "|" + notifications.LinkLabel + ">")
 	}
 	return p.webhook.Post(map[string]string{"text": b.String()})
 }
@@ -54,7 +54,4 @@ func escape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
-// Check : un webhook ne se vérifie qu'en publiant ; rien n'est envoyé
-func (p *Provider) Check() (string, error) {
-	return "webhook " + p.webhook.Host() + " (non testé : un essai publierait un message)", nil
-}
+func (p *Provider) Check() (string, error) { return p.webhook.Check() }

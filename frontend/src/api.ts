@@ -1,7 +1,7 @@
 import axios, { AxiosError } from 'axios'
 import type {
   AdminStatus, Approval, AuditEntry, CreateProjectRequest, Deployment, DeployRequest, Environment, IdentityGroups, Stack,
-  Me, Pipeline, Project, ProjectImage, ProviderCheck, Release, Task,
+  LogLine, Me, Pipeline, Project, ProviderInfo, ProjectImage, ProjectSecrets, ProviderCheck, Release, ServiceHealth, Task,
 } from './types'
 import { visitAdapter } from './visit/adapter'
 
@@ -64,6 +64,18 @@ export const api = {
   deleteProject: (name: string) => http.delete<Task>(`/api/v1/projects/${name}`),
   getProjectImage: (name: string) => http.get<ProjectImage>(`/api/v1/projects/${name}/image`),
 
+  // Observabilité : santé et SLO par environnement, journaux (Loki)
+  projectHealth: (project: string) => http.get<ServiceHealth[]>(`/api/v1/projects/${project}/health`),
+  projectLogs: (project: string, params: { environment: string; errors?: boolean; q?: string; since?: string; limit?: number }) =>
+    http.get<LogLine[]>(`/api/v1/projects/${project}/logs`, { params }),
+
+  // Secrets du projet (self-service) : la valeur part, ne revient jamais
+  listSecrets: (project: string) => http.get<ProjectSecrets>(`/api/v1/projects/${project}/secrets`),
+  putSecret: (project: string, secret: string, key: string, value: string) =>
+    http.put<{ reference: string }>(`/api/v1/projects/${project}/secrets/${encodeURIComponent(secret)}`, { key, value }),
+  deleteSecret: (project: string, secret: string, key?: string) =>
+    http.delete(`/api/v1/projects/${project}/secrets/${encodeURIComponent(secret)}`, { params: key ? { key } : {} }),
+
   // Pipelines
   // Relance la pipeline d'un projet (son repo, son CI, sans variables)
   triggerPipeline: (project: string, ref: string) =>
@@ -94,7 +106,7 @@ export const api = {
     http.post(`/api/v1/deployments/${id}/restart`, null, { params: { provider } }),
 
   // Providers configurés (id par type)
-  getProviders: () => http.get<Record<string, string[]>>('/api/v1/providers'),
+  getProviders: () => http.get<Record<string, ProviderInfo[]>>('/api/v1/providers'),
 
   // Groupes de l'annuaire du provider d'identité (supported: false sans annuaire)
   listIdentityGroups: () => http.get<IdentityGroups>('/api/v1/identity/groups'),

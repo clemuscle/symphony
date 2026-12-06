@@ -50,7 +50,7 @@ func TestSyncerReadsProjectFiches(t *testing.T) {
 	s.ForceSync()
 	svc, ok := store.Get("auth")
 	if !ok {
-		t.Fatalf("fiche de auth absente : %v", store.All())
+		t.Fatal("fiche de auth absente")
 	}
 	// Le nom vient du projet, pas de la fiche
 	if svc.Metadata.Name != "auth" || svc.Metadata.Owner != "team-platform" || svc.Metadata.Tier != "critical" {

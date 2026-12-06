@@ -1,3 +1,4 @@
+@AGENTS.md
 # CLAUDE.md
 
 Symphony est une Internal Developer Platform (backend Go, SPA Vue 3) au-dessus d'outils
@@ -6,7 +7,7 @@ GitHub Actions), registry d'images (GitLab, GHCR), runtime (Docker, Argo CD), se
 (Vault, env), identité (Keycloak, OIDC). Né comme projet de **portfolio**, il vise
 désormais une v1.0 adoptable par de vraies équipes : le produit passe avant la vitrine.
 
-- Cap et décisions produit : [documentation/vision.md](documentation/vision.md)
+- Cap et décisions produit : [docs/vision.md](docs/vision.md)
 - Architecture et décisions : [documentation/architecture.md](documentation/architecture.md)
 - Où on en est, ce qui vient : [ROADMAP.md](ROADMAP.md)
 
@@ -25,6 +26,7 @@ helm lint deploy/helm/symphony    # chart ; la CI l'installe sur kind (deploy/he
 ./demo/up.sh / ./demo/down.sh     # démo complète ; --no-k8s, --no-seed ; down.sh --purge
 cd quickstart && docker compose up -d   # Symphony + PostgreSQL sur une forge existante (.env)
 SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/argocd/   # infra sur un cluster avec CloudNativePG (CI : kind)
+SYMPHONY_TEST_DOCKER_TLS=tcp://127.0.0.1:22376 SYMPHONY_TEST_DOCKER_CERTS=<certs> go test -run TestRemoteDockerTLS ./internal/provider/runtime/docker/   # démon distant en TLS (docker:dind, voir le test)
 ```
 
 ## Lancer le serveur
@@ -42,30 +44,51 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
 
 ## Repères dans le code
 
-- `cmd/symphony` : `config.go` (bootstrap, `configWatcher` : rechargement à chaud, relecture
-  des secrets, `Status` pour la page Administration), `secrets.go` (références `secret://`
-  résolues dans une copie), `providers.go` (`buildProviders` : secrets d'abord, puis un
-  `case` par type), `validate.go` (`symphony validate` : la même construction, secrets
-  remplacés par des substituts), `main.go`.
-- `internal/provider` : interfaces (`interfaces.go`), `Registry`, `secretref.go`, `check.go`
-  (aides des méthodes `Check`), une implémentation par dossier (`scm/`, `ci/`, `registry/`,
-  `runtime/`, `secrets/`, `identity/`, `notifications/`), et `instrumented/` qui les enveloppe pour
-  `/metrics` et retient leur dernier appel.
-- `internal/api` : toutes les routes dans `server.go`, un fichier de handlers par domaine.
-  Les types de tâches : `handlers/tasks.go` (`RegisterTasks`, `submit`, routes des tâches),
-  leurs étapes dans `task_create.go`, `task_deploy.go`, `task_delete.go`, `task_action.go` ;
-  un handler valide puis `submit` (202). Approbations et notifications des équipes :
-  `handlers/approvals.go` ; historique et retour arrière : `handlers/environments.go`.
-  Page Administration : `handlers/admin.go` (`AdminStatus`, `CheckProviders`).
+- `cmd/symphony` : `compile.go` (une configuration passe par `declare` : définitions et
+  annuaire des providers, `settle` : chaque section vérifiée contre cet annuaire, `build` :
+  providers construits, secrets résolus ; les mêmes au démarrage, au rechargement et pour
+  `symphony validate`), `providers.go` (`providerTypes` : par section et par type, les clés,
+  la forge et la construction ; le schéma, la référence et `validate` en dérivent),
+  `config.go` (bootstrap, `configWatcher` : rechargement à chaud, `install`, relecture des
+  secrets, `Status` pour la page Administration), `secrets.go` (références `secret://`
+  résolues dans une copie, empreinte), `validate.go`, `main.go` (assemble `app.Deps`).
+- `internal/app` : `Settings` (ce qu'une version de la configuration règle, hors
+  providers) et `Live` (la version en place, remplacée d'un bloc) ; `Deps`, ce que reçoivent
+  le serveur et les tâches.
+- `internal/provider` : interfaces et constantes communes (`interfaces.go` : plateformes,
+  statuts de pipeline et de déploiement), `Registry` (une section par type) et `Directory`
+  (l'annuaire : ids, types, forges), `names.go` (noms DNS, labels), `image.go` (tags),
+  `secretref.go`, `check.go`, une implémentation par dossier (`scm/`, `ci/`, `registry/`,
+  `runtime/`, `secrets/`, `identity/`, `notifications/`, `observability/`), `forge/` (client
+  de l'API de chaque forge, partagé par son SCM, son CI et son registry : `Call`, `Get`,
+  `List` ; et ses webhooks entrants : `forge.Hooks`), et `instrumented/` qui les enveloppe pour `/metrics` et retient
+  leur dernier appel.
+- `internal/api` : toutes les routes dans `server.go`, un fichier de handlers par domaine ;
+  un handler valide la requête puis `submit` (202). Cible d'un déploiement :
+  `projectTargets` / `projectTarget` (`handlers/environments.go`) ; projet requis :
+  `getProject`, `knownProject` (`handlers/authz.go`). Page Administration :
+  `handlers/admin.go` (`AdminStatus`, `CheckProviders`).
+- `internal/workflows` : les types de tâches (`Register`) et leurs étapes (`create.go`,
+  `deploy.go`, `delete.go`, `action.go`), leurs paramètres (`CreateParams`,
+  `DeployParams`…), les règles de promotion et de retour arrière (`rules.go`,
+  `Refusal` → 409/404) et les notifications des équipes (`notify.go`, hooks du moteur) ;
+  une étape reçoit ses paramètres décodés (`tasks.WithParams`). Adaptateurs base ↔ gitops :
+  `internal/app/stores.go`.
 - `internal/tasks` (moteur de tâches, attente de pipelines ou d'une approbation
   (`Decide`), `Hub` SSE), `internal/notify` (canaux des équipes), `internal/auth` (OIDC
   en Backend-for-Frontend, rôles, CSRF), `internal/gitops` (`Syncer` des fiches
   `catalog-info.yaml`, `StackLoader` des stacks : repo du client et catalogue officiel,
-  `stack.go` le format, `parameters.go` les paramètres et leur JSON Schema), `internal/webhook`,
+  `stack.go` le format, `parameters.go` les paramètres et leur JSON Schema), `internal/webhook`
+  (un handler, monté pour chaque forge de `forge.Hooks`),
   `internal/metrics`, `internal/database` (migrations embarquées). Fiche `catalog-info.yaml`
   = Component Backstage (`gitops/fiche.go` ↔ format interne `catalogue.Service` lu par le
-  front ; ancien `symphony/v1` lu jusqu'à la v1.0) ; `gitops/discovery.go` (`Discoverer`,
-  `catalogue.discovery`) fait des projets des repos existants qui ont une fiche.
+  front, annotations par la table `annotated` ; ancien `symphony/v1` lu jusqu'à la v1.0) ;
+  `gitops/discovery.go` (`Discoverer`, `catalogue.discovery`) fait des projets des repos
+  existants qui ont une fiche.
+- Front : styles partagés (en-tête de page, boutons, retours, pastilles `.dot`, badges
+  `.status-badge`) dans `src/style.css`, un composant n'y ajoute que ses écarts ; niveau
+  d'un état (ok, warn, error, off) par `lib/status.ts`, dates et pluriels par
+  `lib/format.ts`.
 - `frontend/src/visit/` : mode visite (GitHub Pages, `npm run build:visit`) : l'API servie
   par `fixtures.json`, capturé sur une démo (`demo/visit/capture-fixtures.sh`), lecture
   seule. À recapturer quand l'API change.
@@ -153,9 +176,22 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
   peut refuser sa propre demande. Chaque déploiement écrit sa version dans l'historique
   (`deployments`, statut mis à jour par `waitRunning`).
 - Variables d'une appli : fiche (`spec.environments[].env`), jamais la demande. Secrets
-  limités à `apps/<projet>/` (`checkAppSecret`), jamais `secret://env/…`. Un runtime qui
+  limités à `apps/<projet>/` (`provider.AppSecretsPrefix`, vérifié par `checkAppSecret` dans
+  `workflows/deploy.go`), jamais un provider de secrets de type `env` (quel que soit son id). Un runtime qui
   écrit dans Git (`SecretRefs()` vrai) ne reçoit que des références ; les autres reçoivent
   des valeurs résolues au déploiement, jamais enregistrées.
+- Secrets en self-service (`handlers/secrets.go`, section `app_secrets`) : toujours sous
+  `apps/<projet>/` (nom et clé validés, pas de `/`), `authorizeProject`, audit sans
+  valeur ; aucune réponse ne renvoie une valeur. Le provider de `app_secrets` est relu
+  à chaque appel (`Live.Get().AppSecrets`).
+- Observabilité (`handlers/observability.go`, `provider/observability/`) : un runtime
+  désigne ses providers (`metrics`, `logs`) ; liaisons dans `Live.Get().Observability`. Séries par convention : `symphony_project`, `symphony_environment`
+  (labels de pods `symphony/project`, `symphony/environment`, posés par le runtime
+  `argocd`). Une erreur de provider ne fait pas échouer `/health` et n'en montre pas le
+  détail ; `/logs` passe par `authorizeProject`.
+- Runtime `docker` : un hôte par runtime (socket, proxy, ou `tcp://…:2376` en TLS mutuel) ;
+  avec `traefik_domain`, labels Traefik et pas de port publié, URL dans le label
+  `symphony.url`. Démo : Traefik devant `docker-local`, `DOCKER_HTTP_PORT` (8082).
 
 **Tâches et API**
 - Une étape de tâche peut être rejouée après un redémarrage : tester `x.Get` avant d'agir,
@@ -210,7 +246,7 @@ SYMPHONY_TEST_K8S=1 go test -run TestCNPGOnCluster ./internal/provider/runtime/a
   vérifier qu'il est identique.
 - Démo sur ports décalés : `GITLAB_PORT=18929 REGISTRY_PORT=15050 GITLAB_SSH_PORT=12224
   SYMPHONY_PORT=18090 KEYCLOAK_PORT=18180 VAULT_PORT=18200 K8S_HTTP_PORT=18081
-  ARGOCD_PORT=18088 K8S_API_PORT=16443 SYMPHONY_IMAGE=symphony:local ./demo/up.sh`, puis
+  ARGOCD_PORT=18088 K8S_API_PORT=16443 DOCKER_HTTP_PORT=18082 SYMPHONY_IMAGE=symphony:local ./demo/up.sh`, puis
   `./demo/down.sh --purge` (~5,5 Go de RAM avec k3s). Jeton d'API : grant `password` du
   client `symphony` sur Keycloak (`bob`/`bob`) ; navigateur : Playwright de
   `demo/capture` (`playwright-core`, Chrome de `~/.cache/ms-playwright`).

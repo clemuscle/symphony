@@ -1,6 +1,9 @@
 package config
 
-import "github.com/clemuscle/symphony/internal/environments"
+import (
+	"github.com/clemuscle/symphony/internal/environments"
+	"github.com/clemuscle/symphony/internal/provider"
+)
 
 type Config struct {
 	// Bootstrap : si renseigné, la configuration (providers, catalogue,
@@ -31,6 +34,15 @@ type Config struct {
 	// Notifications : canaux de chaque équipe (providers.notifications) ;
 	// absent : personne n'est prévenu hors de Symphony
 	Notifications *NotificationsConfig `yaml:"notifications"`
+	// AppSecrets : coffre où les équipes écrivent les secrets de leurs
+	// applis depuis Symphony ; absent : secrets écrits hors de Symphony
+	AppSecrets *AppSecretsConfig `yaml:"app_secrets"`
+}
+
+// AppSecretsConfig : secrets des applis en self-service, écrits sous
+// apps/<projet>/ du provider de secrets désigné
+type AppSecretsConfig struct {
+	Provider string `yaml:"provider"` // id de providers.secrets (vault…)
 }
 
 // NotificationsConfig : où Symphony prévient chaque équipe (approbations,
@@ -62,6 +74,26 @@ type AuthConfig struct {
 	Roles map[string][]string `yaml:"roles"`
 }
 
+// Section : les définitions d'une section de providers
+type Section struct {
+	Kind string // provider.Kind*
+	Defs *[]ProviderDef
+}
+
+// Sections : les sections de p, dans l'ordre de construction (provider.Kinds)
+func (p *ProvidersConfig) Sections() []Section {
+	defs := map[string]*[]ProviderDef{
+		provider.KindSecrets: &p.Secrets, provider.KindSCM: &p.SCM, provider.KindCI: &p.CI,
+		provider.KindRegistry: &p.Registry, provider.KindRuntime: &p.Runtime, provider.KindIdentity: &p.Identity,
+		provider.KindNotifications: &p.Notifications, provider.KindObservability: &p.Observability,
+	}
+	out := make([]Section, len(provider.Kinds))
+	for i, kind := range provider.Kinds {
+		out[i] = Section{kind, defs[kind]}
+	}
+	return out
+}
+
 type ProvidersConfig struct {
 	SCM      []ProviderDef `yaml:"scm"`
 	CI       []ProviderDef `yaml:"ci"`
@@ -73,6 +105,9 @@ type ProvidersConfig struct {
 	Identity []ProviderDef `yaml:"identity"`
 	// Notifications : canaux (Slack, Teams) où prévenir les équipes
 	Notifications []ProviderDef `yaml:"notifications"`
+	// Observability : métriques (Prometheus) et journaux (Loki) des services,
+	// désignés par chaque runtime (clés metrics et logs)
+	Observability []ProviderDef `yaml:"observability"`
 }
 
 // ProviderDef : un provider. Toute valeur de Config peut être une référence

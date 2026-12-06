@@ -67,7 +67,7 @@ providers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := buildProviders(cfg); err == nil || !strings.Contains(err.Error(), `scm_ref "absent"`) {
+	if _, _, err := buildConfig(cfg); err == nil || !strings.Contains(err.Error(), `scm_ref "absent"`) {
 		t.Errorf("erreur = %v", err)
 	}
 	// Clé inconnue à la racine du fichier
@@ -80,7 +80,7 @@ providers:
 // bootstrap) respectent le schéma ; une démo cassée se voit dans la CI
 func TestRepoConfigsValid(t *testing.T) {
 	// Variables que la démo fournit toujours (docker-compose.yml)
-	for _, v := range []string{"GITLAB_PORT", "REGISTRY_PORT", "KEYCLOAK_PORT", "K8S_HTTP_PORT", "SYMPHONY_PORT"} {
+	for _, v := range []string{"GITLAB_PORT", "REGISTRY_PORT", "KEYCLOAK_PORT", "K8S_HTTP_PORT", "SYMPHONY_PORT", "DOCKER_HTTP_PORT"} {
 		t.Setenv(v, "8000")
 	}
 	for _, f := range []string{"../../demo/gitlab/symphony-config/symphony.yaml", "../../demo/symphony.yaml", "../../symphony.yaml"} {
@@ -109,19 +109,18 @@ func TestRepoConfigsValid(t *testing.T) {
 
 // TestReferenceCoversSchema : la configuration de référence documente chaque
 // type de provider et chacune de ses clés, et chaque section de la
-// configuration ; une clé ajoutée à schemas sans être documentée échoue ici
+// configuration ; une clé ajoutée à providerTypes sans être documentée échoue ici
 func TestReferenceCoversSchema(t *testing.T) {
 	const file = "../../documentation/reference/symphony.yaml"
 	cfg, err := config.Load(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sections := map[string][]config.ProviderDef{
-		"scm": cfg.Providers.SCM, "ci": cfg.Providers.CI, "registry": cfg.Providers.Registry,
-		"runtime": cfg.Providers.Runtime, "secrets": cfg.Providers.Secrets, "identity": cfg.Providers.Identity,
-		"notifications": cfg.Providers.Notifications,
+	sections := map[string][]config.ProviderDef{}
+	for _, sec := range cfg.Providers.Sections() {
+		sections[sec.Kind] = *sec.Defs
 	}
-	for kind, types := range schemas {
+	for kind, types := range providerTypes {
 		for typ, schema := range types {
 			i := slices.IndexFunc(sections[kind], func(d config.ProviderDef) bool { return d.Type == typ })
 			if i < 0 {

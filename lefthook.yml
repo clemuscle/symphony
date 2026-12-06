@@ -1,0 +1,3 @@
+# Hooks du PROJET. Les garde-fous de lucid sont dans lefthook-lucid.yml (ne pas éditer).
+extends:
+  - lefthook-lucid.yml

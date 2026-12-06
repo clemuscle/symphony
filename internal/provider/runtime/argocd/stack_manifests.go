@@ -17,7 +17,7 @@ import (
 // Symphony décide, selon ce contrat (documentation/reference/stack.yaml) :
 // fullnameOverride, replicaCount, image.repository et image.tag,
 // containerPort, env, secretEnv, ingress (enabled, host, className),
-// podAnnotations.
+// podAnnotations (scrape Prometheus, redémarrage), podLabels.
 //
 // Base Kustomize : copiée dans base/. Elle décrit un Deployment et un Service
 // nommés app, l'image app et un port nommé http ; kustomization.yaml (à côté)
@@ -52,6 +52,8 @@ type helmValues struct {
 		ClassName string `yaml:"className"`
 	} `yaml:"ingress"`
 	PodAnnotations map[string]string `yaml:"podAnnotations"`
+	// PodLabels : projet et environnement, sur les pods (métriques, logs)
+	PodLabels map[string]string `yaml:"podLabels"`
 }
 
 const helmValuesHeader = "# Généré par Symphony : image, réplicas, variables et Ingress du service,\n" +
@@ -104,7 +106,8 @@ func (s service) helmFiles(chart map[string]string) (map[string]string, error) {
 	if err := copyInto(helmDir, chart, files); err != nil {
 		return nil, err
 	}
-	v := helmValues{FullnameOverride: s.Name, ReplicaCount: 1, ContainerPort: s.Port, Env: map[string]string{}}
+	v := helmValues{FullnameOverride: s.Name, ReplicaCount: 1, ContainerPort: s.Port, Env: map[string]string{},
+		PodLabels: s.PodLabels(), PodAnnotations: s.ScrapeAnnotations()}
 	v.Image.Repository, v.Image.Tag = s.Image, s.Tag
 	for _, e := range s.Env {
 		v.Env[e.Name] = e.Value
@@ -113,7 +116,7 @@ func (s service) helmFiles(chart map[string]string) (map[string]string, error) {
 		v.Ingress.Enabled, v.Ingress.Host, v.Ingress.ClassName = true, s.IngressHost, s.IngressClass
 	}
 	if len(s.Secrets) > 0 {
-		v.SecretEnv = s.Name + "-env"
+		v.SecretEnv = s.SecretName()
 		secret, err := s.renderSecret()
 		if err != nil {
 			return nil, err
@@ -145,19 +148,19 @@ func (s service) kustomizeFiles(base map[string]string) (map[string]string, erro
 	if s.HasInfra {
 		resources = append(resources, infraDir)
 	}
-	k := kustomization{
-		APIVersion: "kustomize.config.k8s.io/v1beta1",
-		Kind:       "Kustomization",
-		NamePrefix: s.Name + "-",
-		Resources:  resources,
-		// Deux environnements dans le même namespace : sélecteurs distincts
-		Labels: []kustomizeLabels{{
-			Pairs:            map[string]string{"app.kubernetes.io/instance": s.Name, "app.kubernetes.io/managed-by": "symphony"},
-			IncludeSelectors: true,
-		}},
-		Images:   []kustomizeImage{{Name: baseName, NewName: s.Image, NewTag: s.Tag}},
-		Replicas: []kustomizeCount{{Name: baseName, Count: 1}},
-	}
+	k := newKustomization(resources)
+	k.NamePrefix = s.Name + "-"
+	k.Images = []kustomizeImage{{Name: baseName, NewName: s.Image, NewTag: s.Tag}}
+	k.Replicas = []kustomizeCount{{Name: baseName, Count: 1}}
+	// Deux environnements dans le même namespace : sélecteurs distincts
+	k.Labels = []kustomizeLabels{{
+		Pairs:            map[string]string{"app.kubernetes.io/instance": s.Name, managedLabel: managedValue},
+		IncludeSelectors: true,
+	}, {
+		// Pods seulement : les sélecteurs ne changent pas
+		Pairs:            s.PodLabels(),
+		IncludeTemplates: true,
+	}}
 	if s.IngressHost != "" {
 		ing := s
 		ing.Name = baseName // préfixé par Kustomize, comme le Service qu'il vise
@@ -184,7 +187,7 @@ func (s service) kustomizeFiles(base map[string]string) (map[string]string, erro
 		}
 		files[secretFile] = secret
 		k.Resources = append(k.Resources, secretFile)
-		envFrom = append(envFrom, map[string]any{"secretRef": map[string]string{"name": s.Name + "-env"}})
+		envFrom = append(envFrom, map[string]any{"secretRef": map[string]string{"name": s.SecretName()}})
 	}
 	var ops []map[string]any
 	if len(envFrom) > 0 {
@@ -207,6 +210,19 @@ func (s service) kustomizeFiles(base map[string]string) (map[string]string, erro
 		p := kustomizePatch{Patch: string(patch)}
 		p.Target.Kind, p.Target.Name = "Deployment", baseName
 		k.Patches = []kustomizePatch{p}
+	}
+	// Scrape Prometheus : patch stratégique, qui garde les annotations de la base
+	if a := s.ScrapeAnnotations(); a != nil {
+		patch, err := yaml.Marshal(map[string]any{
+			"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]string{"name": baseName},
+			"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": a}}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		p := kustomizePatch{Patch: string(patch)}
+		p.Target.Kind, p.Target.Name = "Deployment", baseName
+		k.Patches = append(k.Patches, p)
 	}
 	rendered, err := k.render()
 	if err != nil {
@@ -233,11 +249,11 @@ func (s service) stackFiles(m *provider.Manifests, in *provider.Infra) (map[stri
 	switch {
 	case m == nil:
 		files, err = s.files()
-	case m.Kind == "helm" && in != nil:
+	case m.Kind == provider.ManifestsHelm && in != nil:
 		return nil, fmt.Errorf("infra de la stack : avec un chart Helm, l'infra est dans le chart")
-	case m.Kind == "helm":
+	case m.Kind == provider.ManifestsHelm:
 		return s.helmFiles(m.Files)
-	case m.Kind == "kustomize":
+	case m.Kind == provider.ManifestsKustomize:
 		files, err = s.kustomizeFiles(m.Files)
 	default:
 		return nil, fmt.Errorf("manifests de la stack : type %q inconnu (helm, kustomize)", m.Kind)

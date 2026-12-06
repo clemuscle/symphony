@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/clemuscle/symphony/internal/app"
+	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/tasks"
 	"github.com/go-chi/chi/v5"
 	"gopkg.in/yaml.v3"
@@ -28,7 +30,11 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 	}
 
 	// Les dépendances ne servent qu'à construire les handlers : aucun n'est appelé
-	router := NewServer(nil, nil, nil, nil, nil, nil, nil, tasks.NewRunner(nil, nil), nil, nil, nil, nil).(chi.Routes)
+	router := NewServer(&app.Deps{
+		Runner:   tasks.NewRunner(nil, nil),
+		Live:     app.NewLive(&app.Settings{}),
+		Security: auth.NewHolder(func() *auth.Policy { return &auth.Policy{} }),
+	}).(chi.Routes)
 	routed := map[string]bool{}
 	err := chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if route == "/*" {

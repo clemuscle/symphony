@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ficheURL, filterProjects, lifecycleLabel, owner, repoWebURL, tier } from './projects'
+import { filterProjects, lifecycleLabel, owner, tier } from './projects'
 import type { Project, Service } from '../types'
 
 function project(over: Partial<Project> = {}, svc: Partial<Service['metadata']> | null = {}): Project {
@@ -9,6 +9,7 @@ function project(over: Partial<Project> = {}, svc: Partial<Service['metadata']> 
     runtime_provider: 'docker-local', repo_path: 'apps/payment-api',
     repo_url: 'http://gitlab/apps/payment-api.git', registry_url: '', stack: 'api-rest-go', stack_parameters: {},
     team: 'team-payments', created_by: 'bob', created_at: '', branch: 'main', discovered_from: '', environments: [],
+    platform: 'gitlab', links: { repo: 'http://gitlab/apps/payment-api' },
     service: svc === null ? null : {
       api_version: 'symphony/v1', kind: 'Service',
       metadata: {
@@ -32,15 +33,6 @@ describe('projets', () => {
     expect(owner(project({}, null))).toBe('team-payments') // l'équipe du projet
   })
 
-  it('déduit l\'URL du repo et de la fiche (GitLab ou GitHub)', () => {
-    expect(repoWebURL(project({}, null))).toBe('http://gitlab/apps/payment-api')
-    expect(ficheURL(project({}, null))).toBe('http://gitlab/apps/payment-api/-/blob/main/catalog-info.yaml')
-    // Projet découvert : la branche par défaut de son repo
-    expect(ficheURL(project({ branch: 'master' }, null))).toBe('http://gitlab/apps/payment-api/-/blob/master/catalog-info.yaml')
-    const gh = project({ repo_url: 'https://github.com/me/api.git' }, null)
-    expect(ficheURL(gh)).toBe('https://github.com/me/api/blob/main/catalog-info.yaml')
-  })
-
   it('filtre par texte (nom, équipe, tags), tier et cycle de vie', () => {
     const list = [project(), project({ id: 2, name: 'auth-service', description: 'Authentification', team: 'team-identity' }, { owner: 'team-identity', tier: 'standard', tags: [] })]
     const names = (f: Parameters<typeof filterProjects>[1]) => filterProjects(list, f).map(p => p.name)
@@ -53,15 +45,13 @@ describe('projets', () => {
 
 describe('environnements', () => {
   it('rattache les déploiements au projet et à leur environnement', async () => {
-    const { deploymentIn, deploymentsOf } = await import('./projects')
+    const { deploymentsOf } = await import('./projects')
     const p = project()
     const d = (name: string, proj: string, env: string) =>
       ({ id: name, name, project: proj, environment: env, image: '', status: 'running', url: '', port: 0, created_at: '', provider: 'docker-local' })
     const all = [d('payment-api-staging', 'payment-api', 'staging'), d('payment-api-production', 'payment-api', 'production'),
       d('payment-api-v2-staging', 'payment-api-v2', 'staging')]
     expect(deploymentsOf(p, all)).toHaveLength(2)
-    expect(deploymentIn(p, 'production', all)?.name).toBe('payment-api-production')
-    expect(deploymentIn(p, 'dev', all)).toBeUndefined()
   })
 })
 
