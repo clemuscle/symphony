@@ -97,3 +97,8 @@ Une demande contredit la vision → tu ne choisis pas. Tu cites la section et de
 
 ## Spécifique au projet
 <!-- Langage, structure des dossiers, conventions propres au projet. -->
+- Début de session : demander à l'humain le mode de la session, piloté ou boucle (`AI_LOOP=1`).
+- Merge par les agents : CI verte et reviews passées (`autonomy.merge`) ; la release reste humaine.
+- Exception à « jamais sur la machine de la session » : la démo locale de bout en bout (pas de VPS).
+  Tout le reste en CI. Après chaque test ou démo : tout arrêter et supprimer (`./demo/down.sh --purge`,
+  conteneurs, volumes, projets `*-e2e`) ; aucun résidu sur le PC.

@@ -175,7 +175,7 @@ sans section `config_source`, il est lu comme une configuration complète (hors 
 
 ## Feuille de route
 
-Le cap : [documentation/vision.md](documentation/vision.md), « un Cycloid open source qui
+Le cap : [docs/vision.md](docs/vision.md), « un Cycloid open source qui
 s'administre comme un Backstage facile ».
 
 Fait : v0.1 (binaire unique, `/metrics`, CI et image publiée), v0.2 (démo), v0.3 (OIDC,

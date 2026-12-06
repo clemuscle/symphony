@@ -7,7 +7,7 @@ GitHub Actions), registry d'images (GitLab, GHCR), runtime (Docker, Argo CD), se
 (Vault, env), identité (Keycloak, OIDC). Né comme projet de **portfolio**, il vise
 désormais une v1.0 adoptable par de vraies équipes : le produit passe avant la vitrine.
 
-- Cap et décisions produit : [documentation/vision.md](documentation/vision.md)
+- Cap et décisions produit : [docs/vision.md](docs/vision.md)
 - Architecture et décisions : [documentation/architecture.md](documentation/architecture.md)
 - Où on en est, ce qui vient : [ROADMAP.md](ROADMAP.md)
 

@@ -14,7 +14,7 @@
   },
   "autonomy": {
     "$comment": "Ce que les agents font seuls sur la forge. Toujours permis : push de branche, PR/MR, lecture et relance de la CI. merge = merge des PR sur main ; release = tag vX.Y.Z (déclenche la prod). true seulement sur décision humaine. Appliqué par scripts/hooks/guard.sh.",
-    "merge": false,
+    "merge": true,
     "release": false
   },
   "loop": {
@@ -24,7 +24,7 @@
       "claude":   ["claude", "-p", "{prompt}", "--dangerously-skip-permissions"],
       "opencode": ["opencode", "run", "{prompt}"]
     },
-    "max_iterations": 10,
+    "max_iterations": 3,
     "timeout_minutes": 30,
     "max_no_progress": 3
   }

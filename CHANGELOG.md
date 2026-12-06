@@ -246,7 +246,7 @@ image `ghcr.io/clemuscle/symphony:X.Y`.
   les variables du groupe, l'image se construit avec un service `docker:dind` (job
   `build-dind`) ; ailleurs, avec le socket du runner comme avant. `docker login` lit le
   mot de passe sur l'entrée standard.
-- Roadmap réécrite d'après [documentation/vision.md](documentation/vision.md) (v0.11 à
+- Roadmap réécrite d'après [docs/vision.md](docs/vision.md) (v0.11 à
   v0.17, puis v1.0).
 
 ## v0.10 — Finitions
