@@ -33,3 +33,4 @@ Numéro : `ls docs/lessons/*/ | grep -o 'LSN-[0-9]*' | sort | tail -1` + 1.
 | ID | Catégorie | Leçon |
 |---|---|---|
 | [LSN-0001](process/LSN-0001-guard-lit-le-texte-de-la-commande.md) | process | Contenu citant une commande interdite → Write/Edit, pas de heredoc Bash |
+| [LSN-0002](stack/LSN-0002-trier-les-tags-par-version.md) | stack | Dernière version : `git tag --sort=-v:refname`, jamais un tri alphabétique |
