@@ -5,6 +5,14 @@ image `ghcr.io/clemuscle/symphony:X.Y`.
 
 ## Non publié
 
+### Sécurité
+- Dépendances Go mises à jour (18 CVE HIGH) : `golang.org/x/crypto` 0.60.0,
+  `golang.org/x/text` 0.44.0, `golang.org/x/oauth2` 0.38.0, `go-jose/v4` 4.1.9,
+  `klauspost/compress` 1.20.5.
+- Les images des squelettes de stacks tournent en non root : `nobody` pour Go (image
+  `scratch`), utilisateur `app` (uid 10001) pour Python ; copies de la démo alignées.
+- PostgreSQL du test du chart (kind) en non root, racine en lecture seule.
+
 ### Modifié
 - Code démêlé, sans changement de comportement attendu hors correctifs : une
   configuration est compilée par les mêmes étapes au démarrage, au rechargement et dans
