@@ -1,0 +1,9 @@
+# Mises à jour et correctifs CVE automatiques (skill delivery §5). Ajoute l'écosystème de ta stack
+# (npm, gomod, pip, docker, terraform…) avec le dossier de son manifeste.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }

@@ -1,0 +1,39 @@
+name: lucid
+# Definition of Done (just check) sur chaque PR et sur main ; scan CVE quotidien.
+# Déploiements (merge → non-prod, tag → prod avec approbation) : workflow du projet, skill `delivery`.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lucid-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    # Gabarit livré aux projets : ne tourne pas sur le dépôt du socle lui-même.
+    if: github.repository != 'clemuscle/lucid'
+    # Runner : variable de dépôt RUNNER (ex. self-hosted), sinon ubuntu-latest.
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      # Actions épinglées par SHA (Dependabot les met à jour) ; versions d'outils épinglées (à monter à la main).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: Scanners
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.77.0/contrib/install.sh | sh -s -- -b /usr/local/bin v0.77.0
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz | tar xz -C /usr/local/bin gitleaks
+      # Setup propre au projet : recette `ci-setup` du justfile (ce fichier est remplacé à chaque update)
+      - name: ci-setup
+        run: if just --summary | tr ' ' '\n' | grep -qx ci-setup; then just ci-setup; fi
+      - run: just ${{ github.event_name == 'schedule' && 'scan' || 'check' }}
