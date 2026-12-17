@@ -16,14 +16,14 @@
     <section>
       <h4>Code et CI</h4>
       <div class="btn-row">
-        <a :href="repoWebURL(project)" target="_blank" class="btn-ghost"><AppIcon :name="repoPlatform" /> Repo <AppIcon name="external" :size="13" /></a>
-        <a v-if="pipelinesURL(project)" :href="pipelinesURL(project)" target="_blank" class="btn-ghost"><AppIcon name="ci" /> Pipelines <AppIcon name="external" :size="13" /></a>
+        <a :href="project.links.repo" target="_blank" class="btn-ghost"><AppIcon :name="project.platform" /> Repo <AppIcon name="external" :size="13" /></a>
+        <a v-if="project.links.pipelines" :href="project.links.pipelines" target="_blank" class="btn-ghost"><AppIcon name="ci" /> Pipelines <AppIcon name="external" :size="13" /></a>
         <!-- Avec une fiche, la relance passe par ses actions Day-2 -->
         <button class="btn-ghost" v-if="allowed && !svc" @click="triggerPipeline"><AppIcon name="run" /> Relancer la pipeline</button>
       </div>
       <div class="pipeline-status" v-if="pipeline">
         <span>Pipeline #{{ pipeline.id }}</span>
-        <span :class="['status-badge', pipeline.status]">{{ pipeline.status }}</span>
+        <span :class="['status-badge', pipelineLevel(pipeline.status)]">{{ pipeline.status }}</span>
       </div>
       <div class="info-row"><span>Repo</span><code>{{ project.repo_path }}</code></div>
       <div class="info-row" v-if="project.stack"><span>Stack</span><code>{{ project.stack }}</code></div>
@@ -40,11 +40,11 @@
       <h4>Environnements</h4>
       <div class="env-item" v-for="(e, i) in project.environments" :key="e.name">
         <div class="deploy-head">
-          <span><strong>{{ e.name }}</strong> <span class="muted">· <AppIcon :name="runtimeKind(e.runtime)" :size="13" /> {{ runtimeLabel(e.runtime) }}</span>
+          <span><strong>{{ e.name }}</strong> <span class="muted">· <AppIcon :name="runtimeKindOf(e.runtime)" :size="13" /> {{ runtimeLabelOf(e.runtime) }}</span>
             <span class="lock" v-if="e.protected" title="Protégé : promotion seulement"><AppIcon name="lock" :size="13" /></span>
             <span class="lock" v-if="e.approval === 'lead'" title="Accord d'un lead de l'équipe pour un developer"><AppIcon name="approval" :size="13" /></span></span>
           <span class="muted" v-if="byEnv(e.name)">
-            <span :class="['dot', byEnv(e.name)!.status]"></span> {{ byEnv(e.name)!.status }}
+            <span :class="['dot', dotLevel(byEnv(e.name)!.status)]"></span> {{ byEnv(e.name)!.status }}
           </span>
           <span class="muted" v-else>non déployé</span>
         </div>
@@ -52,7 +52,7 @@
           <a v-if="byEnv(e.name)!.url" :href="byEnv(e.name)!.url" target="_blank" class="deploy-url">{{ byEnv(e.name)!.url }} ↗</a>
           <code class="deploy-image">{{ byEnv(e.name)!.image }}</code>
           <div class="infra" v-for="r in byEnv(e.name)!.infra || []" :key="r.kind + r.name">
-            <span :class="['dot', healthDot(r.health)]"></span> {{ r.kind }} <code>{{ r.name }}</code>
+            <span :class="['dot', dotLevel(r.health)]"></span> {{ r.kind }} <code>{{ r.name }}</code>
             <span class="muted">{{ r.health }}</span>
           </div>
         </template>
@@ -62,6 +62,7 @@
           @click="promote(e.name)">
           <AppIcon name="promote" /> Promouvoir depuis {{ project.environments[i - 1].name }}
         </button>
+        <ServiceHealth v-if="healthOf(e.name)" :project="project.name" :health="healthOf(e.name)!" :can-logs="allowed" />
         <ReleaseHistory :project="project.name" :environment="e.name" :releases="releases"
           :current="byEnv(e.name)?.image" :allowed="allowed" :needs-approval="e.approval === 'lead' && !canApprove(project.team)" />
       </div>
@@ -79,13 +80,14 @@
       <h4>Déploiements</h4>
       <div class="deploy-item" v-for="d in deployments" :key="d.provider + d.id">
         <div class="deploy-head">
-          <span><span :class="['dot', d.status]"></span> <AppIcon :name="runtimeKind(d.provider)" :size="13" /> {{ runtimeLabel(d.provider) }}</span>
+          <span><span :class="['dot', dotLevel(d.status)]"></span> <AppIcon :name="runtimeKindOf(d.provider)" :size="13" /> {{ runtimeLabelOf(d.provider) }}</span>
           <span class="muted">{{ d.status }}<template v-if="d.sync"> · {{ d.sync }} / {{ d.health }}</template></span>
         </div>
         <a v-if="d.url" :href="d.url" target="_blank" class="deploy-url">{{ d.url }} ↗</a>
         <code class="deploy-image">{{ d.image }}</code>
       </div>
       <div class="muted small" v-if="!deployments.length">Aucun déploiement.</div>
+      <ServiceHealth v-if="healthOf('')" :project="project.name" :health="healthOf('')!" :can-logs="allowed" />
       <ReleaseHistory :project="project.name" environment="" :releases="releases"
         :current="deployments[0]?.image" :allowed="allowed" />
       <RouterLink v-if="allowed" :to="{ path: '/deployments', query: { project: project.name } }" class="btn-ghost block">
@@ -95,6 +97,9 @@
         Déploiement et actions réservés à l'équipe {{ project.team || 'propriétaire' }} et aux admins.
       </div>
     </section>
+
+    <!-- Secrets de l'appli : réservés à l'équipe (l'API refuse aux autres) -->
+    <ProjectSecrets v-if="allowed" :project="project.name" :service="svc ?? null" />
 
     <template v-if="svc">
       <section>
@@ -151,7 +156,7 @@
         Les métadonnées (équipe, tier, SLO, liens, actions) viennent de
         <code>catalog-info.yaml</code> dans le repo : l'équipe les modifie par un commit.
       </p>
-      <a :href="ficheURL(project)" target="_blank" class="btn-ghost block"><AppIcon name="edit" /> Modifier catalog-info.yaml <AppIcon name="external" :size="13" /></a>
+      <a v-if="project.links.fiche" :href="project.links.fiche" target="_blank" class="btn-ghost block"><AppIcon name="edit" /> Modifier catalog-info.yaml <AppIcon name="external" :size="13" /></a>
     </section>
 
     <section v-if="can('admin')">
@@ -169,29 +174,32 @@
 </template>
 
 <script setup lang="ts">
+import { taskDone } from '../lib/tasks'
+import { dotLevel, pipelineDone, pipelineLevel } from '../lib/status'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
-import { ficheURL, healthDot, lifecycle, lifecycleLabel, pipelinesURL, repoWebURL, runtimeKind, runtimeLabel, tier } from '../lib/projects'
+import { lifecycle, lifecycleLabel, tier } from '../lib/projects'
+import { runtimeKindOf, runtimeLabelOf } from '../stores/providers'
 import AppIcon from './AppIcon.vue'
 import { formatValue } from '../lib/parameters'
 import { can, canApprove, canOperate } from '../stores/session'
 import { activeTaskFor, allTasks, taskStore, trackTask } from '../stores/tasks'
-import type { Deployment, Project, Release } from '../types'
+import type { Deployment, Project, Release, ServiceHealth as Health } from '../types'
 import DayTwoAction from './DayTwoAction.vue'
+import ProjectSecrets from './ProjectSecrets.vue'
 import ReleaseHistory from './ReleaseHistory.vue'
+import ServiceHealth from './ServiceHealth.vue'
 import TaskProgress from './TaskProgress.vue'
 
 const props = defineProps<{ project: Project; deployments: Deployment[] }>()
 const emit = defineEmits<{ close: [] }>()
 
 const svc = computed(() => props.project.service)
-// Logo de la forge du repo (GitLab, GitHub)
-const repoPlatform = computed(() => (repoWebURL(props.project).includes('github') ? 'github' : 'gitlab'))
 const allowed = computed(() => canOperate(props.project.team))
 const deleting = computed(() => !!props.project.deleting || !!activeTaskFor(props.project.name, 'delete_project'))
 // Repo et Pipelines ont déjà leurs boutons
 const extraLinks = computed(() =>
-  (svc.value?.spec.links ?? []).filter(l => !['Repository', 'Pipelines'].includes(l.title)))
+  (svc.value?.spec.links ?? []).filter(l => l.url !== props.project.links.repo && l.url !== props.project.links.pipelines))
 
 // Environnements : le déploiement de chacun, et la promotion depuis le précédent
 const byEnv = (env: string) => props.deployments.find(d => d.environment === env)
@@ -224,8 +232,22 @@ async function loadReleases() {
   } catch { releases.value = [] }
 }
 const finishedDeploys = computed(() => allTasks.value.filter(t =>
-  t.kind === 'deploy' && t.resource === props.project.name && (t.status === 'SUCCESS' || t.status === 'FAILED')).length)
+  t.kind === 'deploy' && t.resource === props.project.name && taskDone(t)).length)
 watch([() => props.project.name, finishedDeploys], loadReleases, { immediate: true })
+
+// Santé de chaque environnement (métriques du runtime), relue toutes les 30 s
+const health = ref<Health[]>([])
+const healthOf = (env: string) => health.value.find(h => h.environment === env)
+async function loadHealth() {
+  try {
+    const { data } = await api.projectHealth(props.project.name)
+    health.value = data ?? []
+  } catch { health.value = [] }
+}
+let healthTimer: ReturnType<typeof setInterval> | undefined
+watch(() => props.project.name, () => { health.value = []; loadHealth() }, { immediate: true })
+healthTimer = setInterval(loadHealth, 30000)
+onUnmounted(() => clearInterval(healthTimer))
 
 // Relance manuelle de la pipeline (projet sans fiche) : suivie par sondage
 const pipeline = ref<{ id: string; status: string } | null>(null)
@@ -248,7 +270,7 @@ function pollPipeline(id: string, attempts = 0) {
     try {
       const { data } = await api.getPipelineStatus(props.project.repo_path, id)
       pipeline.value = { id, status: data.status }
-      if (!['success', 'failed', 'canceled'].includes(data.status)) pollPipeline(id, attempts + 1)
+      if (!pipelineDone(data.status)) pollPipeline(id, attempts + 1)
     } catch { /* réessayé au prochain tour */ }
   }, 5000)
 }
@@ -269,7 +291,7 @@ async function deleteProject() {
 </script>
 
 <style scoped>
-.panel { position: fixed; right: 0; top: 56px; width: 420px; max-width: 100vw; height: calc(100vh - 56px); background: white; border-left: 1px solid #e2e2e2; padding: 24px; overflow-y: auto; box-shadow: -8px 0 24px #0001; z-index: 50; }
+.panel { position: fixed; right: 0; top: var(--header-h); width: 420px; max-width: 100vw; height: calc(100vh - var(--header-h)); background: white; border-left: 1px solid #e2e2e2; padding: 24px; overflow-y: auto; box-shadow: -8px 0 24px #0001; z-index: 50; }
 .panel-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
 .panel-header h3 { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
 .panel-badges { display: flex; gap: 6px; }
@@ -278,14 +300,7 @@ async function deleteProject() {
 section { margin-bottom: 20px; padding-bottom: 20px; border-bottom: 1px solid #f0f0f0; }
 section:last-child { border-bottom: none; }
 h4 { font-size: 11px; text-transform: uppercase; color: #aaa; letter-spacing: .08em; margin-bottom: 10px; font-weight: 600; }
-.btn-ghost { padding: 6px 12px; background: white; border: 1px solid #e2e2e2; border-radius: 6px; cursor: pointer; font-size: 13px; color: #555; text-decoration: none; display: inline-block; }
-.btn-ghost:hover { background: #f5f5f5; }
-.btn-ghost.block { display: block; width: 100%; text-align: center; margin-top: 10px; }
-.btn-danger { color: #c53030; border-color: #feb2b2; }
-.btn-danger:hover { background: #fff5f5; }
-.btn-danger:disabled { opacity: .6; cursor: wait; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.muted { color: #999; }
 .small { font-size: 13px; line-height: 1.5; }
 .small code { font-size: 12px; background: #f4f4f4; padding: 1px 5px; border-radius: 4px; }
 .info-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; font-size: 14px; gap: 10px; }
@@ -294,16 +309,10 @@ h4 { font-size: 11px; text-transform: uppercase; color: #aaa; letter-spacing: .0
 .info-row a { color: #667eea; text-decoration: none; font-size: 13px; }
 .info-row code { font-size: 12px; background: #f4f4f4; padding: 2px 6px; border-radius: 4px; }
 .pipeline-status { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13px; color: #666; padding: 8px 12px; background: #f8f9fb; border-radius: 8px; }
-.status-badge { padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 500; background: #fffbeb; color: #92400e; }
-.status-badge.success { background: #f0fff4; color: #276749; }
-.status-badge.failed { background: #fff5f5; color: #c53030; }
-.status-badge.running { background: #ebf8ff; color: #2b6cb0; }
 .infra { font-size: 12px; margin-top: 6px; display: flex; align-items: center; gap: 6px; }
 .infra code { font-size: 11px; }
 .env-item { background: #f8f9fb; border-radius: 10px; padding: 12px; margin-bottom: 8px; font-size: 13px; }
 .lock { margin-left: 4px; }
-.feedback { margin-top: 8px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
-.feedback.err { background: #fff5f5; color: #c53030; }
 .deploy-item { background: #f8f9fb; border-radius: 10px; padding: 12px; margin-bottom: 8px; font-size: 13px; }
 .deploy-head { display: flex; justify-content: space-between; margin-bottom: 6px; }
 .deploy-url { display: block; color: #667eea; text-decoration: none; font-weight: 500; margin-bottom: 4px; word-break: break-all; }
@@ -320,4 +329,5 @@ h4 { font-size: 11px; text-transform: uppercase; color: #aaa; letter-spacing: .0
 .link-item { display: flex; justify-content: space-between; align-items: center; color: #667eea; text-decoration: none; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 4px; transition: background .1s; }
 .link-item:hover { background: #f0f4ff; }
 .link-arrow { color: #aaa; }
+.btn-ghost.block { margin-top: 10px; }
 </style>

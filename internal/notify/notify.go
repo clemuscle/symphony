@@ -8,7 +8,6 @@ package notify
 import (
 	"log/slog"
 	"strings"
-	"sync/atomic"
 
 	"github.com/clemuscle/symphony/internal/provider"
 )
@@ -23,32 +22,29 @@ type Settings struct {
 	Default []string
 }
 
-// Dispatcher envoie les notifications aux canaux de chaque équipe. Les
-// réglages sont remplacés au rechargement de la configuration ; les providers
-// sont résolus à chaque envoi.
+// Dispatcher envoie les notifications aux canaux de chaque équipe. Réglages
+// en place et providers sont lus à chaque envoi (ils changent au
+// rechargement de la configuration).
 type Dispatcher struct {
 	providers *provider.Registry
-	settings  atomic.Pointer[Settings]
-	// sent : appelé après chaque envoi (tests), err nil si réussi
-	sent func(channel string, err error)
+	settings  func() *Settings // nil : personne n'est prévenu
 }
 
-func New(providers *provider.Registry, s *Settings) *Dispatcher {
-	d := &Dispatcher{providers: providers}
-	d.Set(s)
-	return d
+func New(providers *provider.Registry, settings func() *Settings) *Dispatcher {
+	return &Dispatcher{providers: providers, settings: settings}
 }
 
-func (d *Dispatcher) Set(s *Settings) {
-	if s == nil {
-		s = &Settings{}
+// current : les réglages en place, vides sans section notifications
+func (d *Dispatcher) current() *Settings {
+	if s := d.settings(); s != nil {
+		return s
 	}
-	d.settings.Store(s)
+	return &Settings{}
 }
 
 // Channels : les canaux de l'équipe team (ceux par défaut si elle n'en a pas)
 func (d *Dispatcher) Channels(team string) []string {
-	s := d.settings.Load()
+	s := d.current()
 	if ch, ok := s.Teams[team]; ok && team != "" {
 		return ch
 	}
@@ -57,7 +53,7 @@ func (d *Dispatcher) Channels(team string) []string {
 
 // Link : l'adresse de path dans Symphony, vide sans url configurée
 func (d *Dispatcher) Link(path string) string {
-	base := d.settings.Load().URL
+	base := d.current().URL
 	if base == "" {
 		return ""
 	}
@@ -66,9 +62,6 @@ func (d *Dispatcher) Link(path string) string {
 
 // Send publie n dans les canaux de l'équipe team, en arrière-plan
 func (d *Dispatcher) Send(team string, n provider.Notification) {
-	if d == nil {
-		return
-	}
 	for _, id := range d.Channels(team) {
 		p, err := d.providers.Notifications(id)
 		if err != nil {
@@ -76,12 +69,8 @@ func (d *Dispatcher) Send(team string, n provider.Notification) {
 			continue
 		}
 		go func() {
-			err := p.Notify(n)
-			if err != nil {
+			if err := p.Notify(n); err != nil {
 				slog.Warn("notification non envoyée", "canal", id, "team", team, "error", err)
-			}
-			if d.sent != nil {
-				d.sent(id, err)
 			}
 		}()
 	}

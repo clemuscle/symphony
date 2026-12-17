@@ -2,7 +2,6 @@ package provider
 
 import (
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -18,7 +17,6 @@ type SCMProvider interface {
 	ID() string
 	Platform() string // "gitlab", "github"
 	CreateRepo(req CreateRepoRequest) (*Repo, error)
-	PushFile(repoPath, branch, filePath, content, commitMsg string) error
 	PushFiles(repoPath, branch string, files map[string]string, commitMsg string) error
 	ListRepos() ([]Repo, error)
 	// ListGroupRepos : les repos actifs (ni archivés, ni forks, ni en cours de
@@ -30,6 +28,8 @@ type SCMProvider interface {
 	ListFiles(repoPath, branch, dirPath string) ([]string, error)  // ErrNotFound si le dossier est absent
 	DeleteFile(repoPath, branch, filePath, commitMsg string) error // ErrNotFound si absent
 	DeleteRepo(repoPath string) error                              // ErrNotFound si absent
+	// FileURL : la page web du fichier path du repo (repoWebURL) sur branch
+	FileURL(repoWebURL, branch, path string) string
 	// EnsureWebhook abonne url aux événements de pipeline du repo, avec secret
 	// (vérifié à la réception) ; si url y est déjà abonnée, son secret est mis
 	// à jour (rotation). ErrUnsupported si le provider ne sait pas le faire.
@@ -78,16 +78,6 @@ type Pipeline struct {
 	FinishedAt *time.Time `json:"finished_at"`
 }
 
-// CheckCompatible vérifie qu'un CI peut tourner sur les repos d'un SCM :
-// GitLab CI ne lit pas un repo GitHub, et inversement
-func CheckCompatible(scm SCMProvider, ci CIProvider) error {
-	if scm.Platform() != ci.Platform() {
-		return fmt.Errorf("ci provider %s (%s) incompatible avec le scm provider %s (%s)",
-			ci.ID(), ci.Platform(), scm.ID(), scm.Platform())
-	}
-	return nil
-}
-
 // ─── REGISTRY ─────────────────────────────────────────────────────────────────
 
 type RegistryProvider interface {
@@ -125,6 +115,10 @@ type RuntimeProvider interface {
 	// valeur) ; sinon Symphony les résout et les passe dans EnvVars. Un runtime
 	// qui écrit dans Git (argocd) ne doit jamais recevoir de valeur.
 	SecretRefs() bool
+	// Kubernetes : le runtime déploie sur Kubernetes, avec le chart Helm ou la
+	// base Kustomize d'une stack (DeployRequest.Manifests) et son infra
+	// (DeployRequest.Infra)
+	Kubernetes() bool
 	// Remove supprime les déploiements du projet, dans tous ses environnements,
 	// et tout ce qu'ils ont créé (conteneurs et images, ou Applications,
 	// ressources et manifests). Sans effet s'il n'y en a pas. La suppression
@@ -159,6 +153,9 @@ type DeployRequest struct {
 	// Infra : manifests d'opérateurs de la stack (base de données…), appliqués
 	// avec le service ; un runtime qui ne sait pas le faire (docker) refuse
 	Infra *Infra `json:"-"`
+	// MetricsPath : chemin des métriques Prometheus de l'appli (fiche,
+	// symphony.io/metrics-path) ; le runtime fait scruter ses pods. Vide : aucune
+	MetricsPath string `json:"-"`
 }
 
 // Infra : les fichiers de l'infra d'un service et les variables de l'appli
@@ -180,9 +177,14 @@ type InfraResource struct {
 
 // Manifests : les fichiers d'un chart Helm ou d'une base Kustomize
 type Manifests struct {
-	Kind  string            // "helm" ou "kustomize"
+	Kind  string            // ManifestsHelm ou ManifestsKustomize
 	Files map[string]string // chemin relatif au chart ou à la base → contenu
 }
+
+const (
+	ManifestsHelm      = "helm"
+	ManifestsKustomize = "kustomize"
+)
 
 type Deployment struct {
 	ID          string    `json:"id"`
@@ -203,15 +205,6 @@ type Deployment struct {
 	Infra []InfraResource `json:"infra,omitempty"`
 }
 
-// DeploymentName : nom du déploiement d'un projet dans un environnement
-// (<projet>-<environnement>), le projet seul sans environnement
-func DeploymentName(project, environment string) string {
-	if environment == "" {
-		return project
-	}
-	return project + "-" + environment
-}
-
 // ─── SECRETS ──────────────────────────────────────────────────────────────────
 
 // SecretsProvider lit des secrets (Vault, variables d'environnement…). La
@@ -222,8 +215,93 @@ type SecretsProvider interface {
 	// Get renvoie la valeur key du secret path ; ErrNotFound si l'un ou
 	// l'autre est absent. Pour env, path est le nom de la variable.
 	Get(path, key string) (string, error)
+	// Secrets des applis en self-service (Vault, OpenBao) ; ErrUnsupported
+	// pour un provider en lecture seule (env).
+	// ListSecrets : les secrets directement sous le dossier prefix, avec
+	// leurs clés, jamais leurs valeurs (vide si le dossier n'existe pas)
+	ListSecrets(prefix string) ([]SecretInfo, error)
+	// PutSecret ajoute ou remplace la clé key du secret path
+	PutSecret(path, key, value string) error
+	// DeleteSecret retire la clé key du secret path ; key vide, ou dernière
+	// clé : le secret entier, toutes ses versions
+	DeleteSecret(path, key string) error
 	// Check : le provider répond et accepte ses identifiants (check.go)
 	Check() (string, error)
+}
+
+// SecretInfo : un secret et ses clés, sans les valeurs
+type SecretInfo struct {
+	Name      string     `json:"name"` // dernier élément du chemin
+	Keys      []string   `json:"keys"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"` // KV v2 seulement
+}
+
+// ─── OBSERVABILITY ────────────────────────────────────────────────────────────
+
+// ObservabilityProvider lit l'état des services déployés : métriques
+// (Prometheus) ou journaux (Loki). Chaque runtime désigne les siens (clés
+// metrics et logs de sa configuration).
+type ObservabilityProvider interface {
+	ID() string
+	Type() string // "prometheus", "loki"
+	// Signals : trafic, erreurs, latence et disponibilité d'un service ;
+	// ErrUnsupported pour un provider de journaux
+	Signals(q SignalQuery) (*Signals, error)
+	// Logs : les dernières lignes d'un service, les plus récentes d'abord ;
+	// ErrUnsupported pour un provider de métriques
+	Logs(q LogQuery) ([]LogLine, error)
+	// Check : le provider répond (check.go)
+	Check() (string, error)
+}
+
+// Service : le service dont on lit les séries ou les journaux (sélecteur par
+// convention : labels symphony_project et symphony_environment)
+type Service struct {
+	Project     string
+	Environment string // vide : tous
+}
+
+// SignalQuery : les séries d'un service, et les requêtes qui remplacent
+// celles par convention (fiche du projet ; {{selector}} y est remplacé par le
+// sélecteur du service)
+type SignalQuery struct {
+	Service
+	Selector    string // remplace le sélecteur par convention
+	RequestRate string
+	ErrorRatio  string
+	LatencyP99  string
+}
+
+// Signals : une mesure absente (pas de trafic, pas de série) vaut nil
+type Signals struct {
+	Up           *float64      `json:"up"`           // part des instances scrutées qui répondent
+	RequestRate  *float64      `json:"request_rate"` // requêtes par seconde (5 min)
+	ErrorRatio   *float64      `json:"error_ratio"`  // part de réponses 5xx (5 min)
+	LatencyP99   *float64      `json:"latency_p99"`  // secondes (5 min)
+	Availability *float64      `json:"availability"` // part de réponses hors 5xx sur la fenêtre des SLO
+	Window       string        `json:"window"`       // fenêtre des SLO (ex. 30d)
+	Requests     []SeriesPoint `json:"requests"`     // requêtes par seconde, dernière heure
+	Query        string        `json:"query"`        // sélecteur utilisé, pour le diagnostic
+}
+
+type SeriesPoint struct {
+	Time  time.Time `json:"time"`
+	Value float64   `json:"value"`
+}
+
+// LogQuery : les journaux d'un service
+type LogQuery struct {
+	Service
+	Selector string        // remplace le sélecteur par convention (fiche)
+	Contains string        // texte cherché, vide : tout
+	Errors   bool          // lignes d'erreur seulement
+	Since    time.Duration // défaut : 1 h
+	Limit    int           // défaut : 200
+}
+
+type LogLine struct {
+	Time time.Time `json:"time"`
+	Line string    `json:"line"`
 }
 
 // ─── NOTIFICATIONS ────────────────────────────────────────────────────────────
@@ -245,6 +323,42 @@ type Notification struct {
 	URL   string // vide : pas de lien
 	Level string // info, success, failure, approval
 }
+
+// Forges : la plateforme d'un SCM, d'un CI ou d'un registry ; un CI ne
+// tourne que sur les repos de sa forge
+const (
+	PlatformGitLab = "gitlab"
+	PlatformGitHub = "github"
+)
+
+// Statuts d'une pipeline (ceux de GitLab CI ; GitHub Actions est traduit)
+const (
+	PipelinePending  = "pending"
+	PipelineRunning  = "running"
+	PipelineSuccess  = "success"
+	PipelineFailed   = "failed"
+	PipelineCanceled = "canceled"
+	PipelineSkipped  = "skipped"
+)
+
+// PipelineDone : la pipeline est finie, et réussie (ok)
+func PipelineDone(status string) (done, ok bool) {
+	switch status {
+	case PipelineSuccess:
+		return true, true
+	case PipelineFailed, PipelineCanceled, PipelineSkipped:
+		return true, false
+	}
+	return false, false
+}
+
+// Statuts d'un déploiement, communs aux runtimes
+const (
+	DeploymentDeploying = "deploying"
+	DeploymentRunning   = "running"
+	DeploymentStopped   = "stopped"
+	DeploymentError     = "error"
+)
 
 // Niveaux d'une notification
 const (
@@ -277,6 +391,15 @@ type OIDCSettings struct {
 	ClientSecret string // vide : client public (PKCE)
 	RedirectURL  string // vide : déduite de la requête
 	GroupsClaim  string // défaut : groups
+}
+
+// Discovery : où lire la découverte OIDC (DiscoveryURL, sinon Issuer) ;
+// l'issuer attendu dans les jetons reste Issuer
+func (s OIDCSettings) Discovery() string {
+	if s.DiscoveryURL != "" {
+		return s.DiscoveryURL
+	}
+	return s.Issuer
 }
 
 type Group struct {

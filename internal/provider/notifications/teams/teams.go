@@ -48,7 +48,7 @@ func (p *Provider) Notify(n provider.Notification) error {
 		"body":    body,
 	}
 	if n.URL != "" {
-		card["actions"] = []any{map[string]any{"type": "Action.OpenUrl", "title": "Ouvrir dans Symphony", "url": n.URL}}
+		card["actions"] = []any{map[string]any{"type": "Action.OpenUrl", "title": notifications.LinkLabel, "url": n.URL}}
 	}
 	return p.webhook.Post(map[string]any{
 		"type": "message",
@@ -59,7 +59,4 @@ func (p *Provider) Notify(n provider.Notification) error {
 	})
 }
 
-// Check : un webhook ne se vérifie qu'en publiant ; rien n'est envoyé
-func (p *Provider) Check() (string, error) {
-	return "webhook " + p.webhook.Host() + " (non testé : un essai publierait un message)", nil
-}
+func (p *Provider) Check() (string, error) { return p.webhook.Check() }

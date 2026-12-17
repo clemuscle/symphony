@@ -38,17 +38,16 @@ func CheckStatus(service string, status int, body []byte) error {
 // qu'elle annonce l'issuer attendu : sinon la connexion échouerait à la
 // vérification des jetons
 func CheckOIDC(client *http.Client, s OIDCSettings) (string, error) {
-	base := s.Issuer
-	if s.DiscoveryURL != "" {
-		base = s.DiscoveryURL
-	}
-	wellKnown := strings.TrimRight(base, "/") + "/.well-known/openid-configuration"
+	wellKnown := strings.TrimRight(s.Discovery(), "/") + "/.well-known/openid-configuration"
 	resp, err := client.Get(wellKnown)
 	if err != nil {
 		return "", fmt.Errorf("découverte OIDC %s : %w", wellKnown, err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", fmt.Errorf("découverte OIDC %s : %w", wellKnown, err)
+	}
 	if err := CheckStatus("découverte OIDC "+wellKnown, resp.StatusCode, body); err != nil {
 		return "", err
 	}

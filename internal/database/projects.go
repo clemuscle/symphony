@@ -2,8 +2,14 @@ package database
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"time"
+
+	"github.com/clemuscle/symphony/internal/provider"
 )
 
 type Project struct {
@@ -32,11 +38,13 @@ type Project struct {
 	DiscoveredFrom string    `json:"discovered_from"`
 	CreatedBy      string    `json:"created_by"`
 	CreatedAt      time.Time `json:"created_at"`
-	// Deleting n'est pas en base : renseigné par l'API pendant une suppression en cours
-	Deleting bool `json:"deleting,omitempty"`
 }
 
 func (db *DB) CreateProject(p *Project) error {
+	params, err := jsonParams(p.StackParameters)
+	if err != nil {
+		return err
+	}
 	return db.QueryRow(`
 		INSERT INTO projects
 			(name, description, language, type, port, namespace,
@@ -47,8 +55,8 @@ func (db *DB) CreateProject(p *Project) error {
 		RETURNING id, created_at`,
 		p.Name, p.Description, p.Language, p.Type, p.Port, p.Namespace,
 		p.SCMProvider, p.CIProvider, p.RegProvider, p.RTProvider,
-		p.RepoPath, p.RepoURL, p.RegistryURL, p.Stack, jsonParams(p.StackParameters), p.CreatedBy, p.Team,
-		cmp.Or(p.Branch, "main"), p.DiscoveredFrom,
+		p.RepoPath, p.RepoURL, p.RegistryURL, p.Stack, params, p.CreatedBy, p.Team,
+		cmp.Or(p.Branch, provider.DefaultBranch), p.DiscoveredFrom,
 	).Scan(&p.ID, &p.CreatedAt)
 }
 
@@ -59,39 +67,47 @@ func (db *DB) UpdateDiscoveredProject(p *Project) error {
 		UPDATE projects SET team=$2, description=$3, language=$4, type=$5, port=$6, branch=$7,
 		       repo_url=$8, ci_provider=$9, reg_provider=$10, updated_at=NOW()
 		WHERE name=$1 AND discovered_from <> ''`,
-		p.Name, p.Team, p.Description, p.Language, p.Type, p.Port, cmp.Or(p.Branch, "main"),
+		p.Name, p.Team, p.Description, p.Language, p.Type, p.Port, cmp.Or(p.Branch, provider.DefaultBranch),
 		p.RepoURL, p.CIProvider, p.RegProvider)
 	return err
 }
 
-// jsonParams : les valeurs des paramètres en JSON ({} sans paramètre)
-func jsonParams(params map[string]any) []byte {
+func jsonParams(params map[string]any) ([]byte, error) {
 	if len(params) == 0 {
-		return []byte("{}")
+		return []byte("{}"), nil
 	}
 	b, err := json.Marshal(params)
 	if err != nil {
-		return []byte("{}")
+		return nil, fmt.Errorf("paramètres de la stack : %w", err)
 	}
-	return b
+	return b, nil
 }
 
-// scanParams : relit stack_parameters
-func scanParams(raw []byte) map[string]any {
-	params := map[string]any{}
-	json.Unmarshal(raw, &params)
-	return params
+const projectColumns = `id, name, COALESCE(description,''), COALESCE(language,''), COALESCE(type,''),
+	COALESCE(port,0), COALESCE(namespace,''),
+	COALESCE(scm_provider,''), COALESCE(ci_provider,''), COALESCE(reg_provider,''), COALESCE(rt_provider,''),
+	COALESCE(repo_path,''), COALESCE(repo_url,''), COALESCE(registry_url,''),
+	COALESCE(stack,''), stack_parameters, COALESCE(created_by,''), team, created_at,
+	branch, discovered_from`
+
+func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
+	var p Project
+	var params []byte
+	if err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Language, &p.Type, &p.Port,
+		&p.Namespace, &p.SCMProvider, &p.CIProvider, &p.RegProvider, &p.RTProvider,
+		&p.RepoPath, &p.RepoURL, &p.RegistryURL, &p.Stack, &params, &p.CreatedBy, &p.Team, &p.CreatedAt,
+		&p.Branch, &p.DiscoveredFrom); err != nil {
+		return nil, err
+	}
+	p.StackParameters = map[string]any{}
+	if err := json.Unmarshal(params, &p.StackParameters); err != nil {
+		return nil, fmt.Errorf("projet %s : stack_parameters : %w", p.Name, err)
+	}
+	return &p, nil
 }
 
 func (db *DB) ListProjects() ([]Project, error) {
-	rows, err := db.Query(`
-		SELECT id, name, COALESCE(description,''), COALESCE(language,''), COALESCE(type,''),
-		       COALESCE(port,0), COALESCE(namespace,''),
-		       COALESCE(scm_provider,''), COALESCE(ci_provider,''), COALESCE(reg_provider,''), COALESCE(rt_provider,''),
-		       COALESCE(repo_path,''), COALESCE(repo_url,''), COALESCE(registry_url,''),
-		       COALESCE(stack,''), stack_parameters, COALESCE(created_by,''), team, created_at,
-		       branch, discovered_from
-		FROM projects ORDER BY created_at DESC`)
+	rows, err := db.Query(`SELECT ` + projectColumns + ` FROM projects ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -99,49 +115,17 @@ func (db *DB) ListProjects() ([]Project, error) {
 
 	var projects []Project
 	for rows.Next() {
-		var p Project
-		var params []byte
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Language, &p.Type, &p.Port,
-			&p.Namespace, &p.SCMProvider, &p.CIProvider, &p.RegProvider, &p.RTProvider,
-			&p.RepoPath, &p.RepoURL, &p.RegistryURL, &p.Stack, &params, &p.CreatedBy, &p.Team, &p.CreatedAt,
-			&p.Branch, &p.DiscoveredFrom); err != nil {
+		p, err := scanProject(rows)
+		if err != nil {
 			return nil, err
 		}
-		p.StackParameters = scanParams(params)
-		projects = append(projects, p)
+		projects = append(projects, *p)
 	}
 	return projects, rows.Err()
 }
 
 func (db *DB) GetProjectByName(name string) (*Project, error) {
-	var p Project
-	var params []byte
-	err := db.QueryRow(`
-		SELECT id, name, COALESCE(description,''), COALESCE(language,''), COALESCE(type,''),
-		       COALESCE(port,0), COALESCE(namespace,''),
-		       COALESCE(scm_provider,''), COALESCE(ci_provider,''), COALESCE(reg_provider,''), COALESCE(rt_provider,''),
-		       COALESCE(repo_path,''), COALESCE(repo_url,''), COALESCE(registry_url,''),
-		       COALESCE(stack,''), stack_parameters, COALESCE(created_by,''), team, created_at,
-		       branch, discovered_from
-		FROM projects WHERE name=$1`, name).
-		Scan(&p.ID, &p.Name, &p.Description, &p.Language, &p.Type, &p.Port,
-			&p.Namespace, &p.SCMProvider, &p.CIProvider, &p.RegProvider, &p.RTProvider,
-			&p.RepoPath, &p.RepoURL, &p.RegistryURL, &p.Stack, &params, &p.CreatedBy, &p.Team, &p.CreatedAt,
-			&p.Branch, &p.DiscoveredFrom)
-	if err != nil {
-		return nil, err
-	}
-	p.StackParameters = scanParams(params)
-	return &p, nil
-}
-
-// GetProjectByRepoPath : le projet dont le repo est repoPath
-func (db *DB) GetProjectByRepoPath(repoPath string) (*Project, error) {
-	var name string
-	if err := db.QueryRow(`SELECT name FROM projects WHERE repo_path=$1`, repoPath).Scan(&name); err != nil {
-		return nil, err
-	}
-	return db.GetProjectByName(name)
+	return scanProject(db.QueryRow(`SELECT `+projectColumns+` FROM projects WHERE name=$1`, name))
 }
 
 // DeleteProject supprime le projet et l'historique de ses pipelines
@@ -160,4 +144,17 @@ func (db *DB) DeleteProject(name, repoPath string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ProjectTeam : l'équipe du projet name, vide s'il n'existe pas ou si la base
+// ne répond pas (journalisé)
+func (db *DB) ProjectTeam(name string) string {
+	p, err := db.GetProjectByName(name)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("équipe du projet", "project", name, "error", err)
+		}
+		return ""
+	}
+	return p.Team
 }

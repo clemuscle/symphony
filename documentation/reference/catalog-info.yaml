@@ -55,6 +55,8 @@ spec:
   # déploient et lancent ses actions ; un projet créé garde l'équipe choisie à
   # la création.
   owner: group:default/team-payments
+  # Système Backstage dont le service fait partie (facultatif), gardé tel quel
+  system: system:default/payments
   # Dépendances : références d'entités (component, resource, api, system)
   dependsOn:
     - component:auth-service

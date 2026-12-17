@@ -1,10 +1,31 @@
-package handlers
+package app
 
 import (
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
 )
+
+// Adaptateurs entre la base et gitops : les projets vus par le catalogue
+// (ProjectRefs) et par la découverte (DiscoveryStore)
+
+// ProjectRefs : les projets enregistrés qui ont un repo, dont le catalogue lit
+// les fiches
+func ProjectRefs(db *database.DB) func() ([]gitops.ProjectRef, error) {
+	return func() ([]gitops.ProjectRef, error) {
+		projects, err := db.ListProjects()
+		if err != nil {
+			return nil, err
+		}
+		refs := make([]gitops.ProjectRef, 0, len(projects))
+		for _, p := range projects {
+			if p.RepoPath != "" {
+				refs = append(refs, gitops.ProjectRef{Name: p.Name, RepoPath: p.RepoPath, Branch: p.Branch, SCMProvider: p.SCMProvider})
+			}
+		}
+		return refs, nil
+	}
+}
 
 // DiscoveryStore : les projets en base, vus par la découverte
 type DiscoveryStore struct {

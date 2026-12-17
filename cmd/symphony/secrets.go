@@ -1,110 +1,51 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/clemuscle/symphony/internal/config"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/provider/instrumented"
-	envsecrets "github.com/clemuscle/symphony/internal/provider/secrets/env"
-	vaultsecrets "github.com/clemuscle/symphony/internal/provider/secrets/vault"
 	"gopkg.in/yaml.v3"
 )
 
 // envSecretsID : provider de secrets toujours présent (variables d'environnement)
 const envSecretsID = "env"
 
-// registerSecrets crée les providers de secrets dans providers. Chacun peut
-// prendre ses propres identifiants dans un provider déclaré avant lui (ou
-// dans env). Contrairement aux autres types, un provider de secrets en échec
-// fait refuser la configuration : les références vers lui échoueraient.
-func registerSecrets(providers *provider.Registry, defs []config.ProviderDef) error {
-	providers.RegisterSecrets(instrumented.Secrets(envsecrets.New(envSecretsID)), false)
-	for _, def := range defs {
-		if def.ID == "" || def.ID == envSecretsID {
-			return fmt.Errorf("provider de secrets : id vide ou réservé (%q)", def.ID)
-		}
-		resolved, err := resolveDef(def, providers.Secrets)
-		if err != nil {
-			return fmt.Errorf("provider de secrets %s: %w", def.ID, err)
-		}
-		p, err := newSecrets(resolved)
-		if err != nil {
-			return fmt.Errorf("provider de secrets %s: %w", def.ID, err)
-		}
-		providers.RegisterSecrets(instrumented.Secrets(p), def.Default)
-	}
-	return nil
-}
-
-// newSecrets crée un provider de secrets à partir de sa définition (résolue)
-func newSecrets(def config.ProviderDef) (provider.SecretsProvider, error) {
-	c := def.Config
-	switch def.Type {
-	case "env":
-		return envsecrets.New(def.ID), nil
-	case "vault":
-		kv := 0
-		if v := c["kv_version"]; v != "" {
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				return nil, fmt.Errorf("kv_version %q invalide", v)
-			}
-			kv = n
-		}
-		return vaultsecrets.New(def.ID, vaultsecrets.Config{
-			URL:          c["url"],
-			Namespace:    c["namespace"],
-			Mount:        c["mount"],
-			KVVersion:    kv,
-			Token:        c["token"],
-			RoleID:       c["role_id"],
-			SecretID:     c["secret_id"],
-			AppRoleMount: c["approle_mount"],
-		})
-	}
-	return nil, fmt.Errorf("type de provider de secrets %q inconnu", def.Type)
-}
-
 // resolveConfig renvoie une copie de cfg où chaque référence secret:// des
-// providers (hors secrets, déjà résolus) et des webhooks est remplacée par le
-// secret. La moindre référence introuvable fait échouer l'ensemble : une
+// providers et des webhooks est remplacée par le secret, section après
+// section (provider.Kinds). visit (facultatif) reçoit chaque définition,
+// telle quelle et résolue : build y construit le provider, et lookup voit les providers de
+// secrets déjà construits. Toutes les erreurs sont rendues ensemble : une
 // configuration à moitié résolue retirerait des providers qui marchaient.
-func resolveConfig(cfg *config.Config, lookup provider.SecretLookup) (*config.Config, error) {
+func resolveConfig(cfg *config.Config, lookup provider.SecretLookup, visit func(kind string, def, resolved config.ProviderDef) error) (*config.Config, error) {
 	out := *cfg
-	lists := []struct {
-		kind string
-		defs *[]config.ProviderDef
-	}{
-		{"scm", &out.Providers.SCM},
-		{"ci", &out.Providers.CI},
-		{"registry", &out.Providers.Registry},
-		{"runtime", &out.Providers.Runtime},
-		{"identity", &out.Providers.Identity},
-		{"notifications", &out.Providers.Notifications},
-	}
-	for _, l := range lists {
-		resolved := make([]config.ProviderDef, len(*l.defs))
-		for i, def := range *l.defs {
+	var errs []error
+	for _, sec := range out.Providers.Sections() {
+		resolved := make([]config.ProviderDef, 0, len(*sec.Defs))
+		for _, def := range *sec.Defs {
 			r, err := resolveDef(def, lookup)
-			if err != nil {
-				return nil, fmt.Errorf("provider %s %s: %w", l.kind, def.ID, err)
+			if err == nil && visit != nil {
+				err = visit(sec.Kind, def, r)
 			}
-			resolved[i] = r
+			if err != nil {
+				errs = append(errs, fmt.Errorf("providers.%s %s : %w", sec.Kind, def.ID, err))
+			}
+			resolved = append(resolved, r)
 		}
-		*l.defs = resolved
+		*sec.Defs = resolved
 	}
 	if cfg.Webhooks != nil {
 		w := *cfg.Webhooks
 		s, err := provider.ResolveSecret(w.Secret, lookup)
 		if err != nil {
-			return nil, fmt.Errorf("webhooks.secret: %w", err)
+			errs = append(errs, fmt.Errorf("webhooks.secret : %w", err))
 		}
 		w.Secret = s
 		out.Webhooks = &w
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
 	}
 	return &out, nil
 }
@@ -115,7 +56,7 @@ func resolveDef(def config.ProviderDef, lookup provider.SecretLookup) (config.Pr
 	for k, v := range def.Config {
 		s, err := provider.ResolveSecret(v, lookup)
 		if err != nil {
-			return def, fmt.Errorf("%s: %w", k, err)
+			return def, fmt.Errorf("%s : %w", k, err)
 		}
 		c[k] = s
 	}
@@ -123,10 +64,36 @@ func resolveDef(def config.ProviderDef, lookup provider.SecretLookup) (config.Pr
 	return def, nil
 }
 
+// hasSecretRef : une valeur de def est une référence secret://
+func hasSecretRef(def config.ProviderDef) bool {
+	for _, v := range def.Config {
+		if provider.IsSecretRef(v) {
+			return true
+		}
+	}
+	return false
+}
+
 // fingerprint résume une configuration résolue : il change quand un secret
 // change dans son provider (rotation), alors que le fichier, lui, est le même
-func fingerprint(resolved *config.Config) string {
-	data, _ := yaml.Marshal(resolved)
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+func fingerprint(resolved *config.Config) (string, error) {
+	data, err := yaml.Marshal(resolved)
+	if err != nil {
+		return "", fmt.Errorf("empreinte de la configuration : %w", err)
+	}
+	return config.Revision(data), nil
 }
+
+// offlineSecrets : un provider de secrets qui ne lit rien (symphony
+// validate) ; ses références sont acceptées, leurs valeurs inconnues
+type offlineSecrets struct{ id, typ string }
+
+func (p offlineSecrets) ID() string                      { return p.id }
+func (p offlineSecrets) Type() string                    { return p.typ }
+func (p offlineSecrets) Get(_, _ string) (string, error) { return "secret non lu hors ligne", nil }
+func (p offlineSecrets) Check() (string, error)          { return "hors ligne", nil }
+func (p offlineSecrets) ListSecrets(string) ([]provider.SecretInfo, error) {
+	return nil, provider.ErrUnsupported
+}
+func (p offlineSecrets) PutSecret(_, _, _ string) error { return provider.ErrUnsupported }
+func (p offlineSecrets) DeleteSecret(_, _ string) error { return provider.ErrUnsupported }

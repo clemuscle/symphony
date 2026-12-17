@@ -15,7 +15,10 @@ ingress:
   enabled: false
   host: ""
   className: ""
+# Annotations et labels des pods : Symphony y met le scrape Prometheus et
+# le projet et l'environnement (métriques et logs leur sont rattachés)
 podAnnotations: {}
+podLabels: {}
 resources:
   requests:
     cpu: 10m

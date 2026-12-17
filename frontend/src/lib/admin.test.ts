@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ago, problems, providerState, stackName } from './admin'
+import { problems, providerState, stackName } from './admin'
+import { ago } from './format'
 import type { AdminStatus, ProviderStatus } from '../types'
 
 const now = new Date('2026-10-17T10:00:00Z')

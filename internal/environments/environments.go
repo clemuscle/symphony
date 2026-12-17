@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sync/atomic"
 )
 
 type Environment struct {
@@ -62,29 +61,13 @@ func Validate(envs []Environment, runtimeExists func(string) bool) error {
 	return errors.Join(errs...)
 }
 
-// Holder porte la liste courante, remplacée au rechargement de la configuration
-type Holder struct{ p atomic.Pointer[[]Environment] }
-
-func NewHolder(envs []Environment) *Holder {
-	h := &Holder{}
-	h.Set(envs)
-	return h
-}
-
-func (h *Holder) Set(envs []Environment) {
-	if envs == nil {
-		envs = []Environment{}
-	}
-	h.p.Store(&envs)
-}
-
 // List : les environnements, dans l'ordre de promotion (vide : aucun
-// environnement, un déploiement par projet comme avant)
-func (h *Holder) List() []Environment { return *h.p.Load() }
+// environnement, un déploiement par projet)
+type List []Environment
 
 // Find : l'environnement name et sa position
-func (h *Holder) Find(name string) (Environment, int, bool) {
-	for i, e := range h.List() {
+func (l List) Find(name string) (Environment, int, bool) {
+	for i, e := range l {
 		if e.Name == name {
 			return e, i, true
 		}
@@ -93,10 +76,19 @@ func (h *Holder) Find(name string) (Environment, int, bool) {
 }
 
 // Previous : l'environnement d'où l'on promeut vers name
-func (h *Holder) Previous(name string) (Environment, bool) {
-	_, i, ok := h.Find(name)
+func (l List) Previous(name string) (Environment, bool) {
+	_, i, ok := l.Find(name)
 	if !ok || i == 0 {
 		return Environment{}, false
 	}
-	return h.List()[i-1], true
+	return l[i-1], true
+}
+
+// Names : les noms, pour les messages d'erreur
+func (l List) Names() []string {
+	names := make([]string, len(l))
+	for i, e := range l {
+		names[i] = e.Name
+	}
+	return names
 }

@@ -25,3 +25,7 @@ spec:
       type: choice
       choices: [debug, info, warn, error]
       default: info
+  # Métriques Prometheus (fiche : symphony.io/metrics-path) : scrutées sur
+  # Kubernetes, lues par la page du projet
+  metrics:
+    path: /metrics

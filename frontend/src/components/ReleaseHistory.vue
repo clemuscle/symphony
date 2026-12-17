@@ -8,10 +8,10 @@
       <summary>Historique ({{ history.length }})</summary>
       <ol>
         <li v-for="r in history.slice(0, 10)" :key="r.id" :class="{ current: r.id === history[0].id }">
-          <span :class="['dot', r.status === 'failed' ? 'error' : r.status]" :title="r.status"></span>
+          <span :class="['dot', dotLevel(r.status)]" :title="r.status"></span>
           <code :title="releaseRef(r)">{{ shortTag(r.tag) }}</code>
           <span class="muted">{{ originLabels[r.origin] }} · {{ r.deployed_by }} · {{ ago(r.created_at) }}<template v-if="r.approved_by"> · approuvé par {{ r.approved_by }}</template></span>
-          <button class="link" v-if="allowed && r.id !== history[0].id && ranOnce(r) && r.tag && r.tag !== 'latest'"
+          <button class="link" v-if="allowed && r.id !== history[0].id && rollbackable(r)"
             :disabled="busy" @click="rollback(r)">revenir</button>
         </li>
       </ol>
@@ -22,10 +22,11 @@
 </template>
 
 <script setup lang="ts">
+import { dotLevel } from '../lib/status'
 import { computed, ref } from 'vue'
 import { api, errorMessage } from '../api'
-import { ago } from '../lib/admin'
-import { originLabels, ranOnce, releaseRef, rollbackTarget, shortTag } from '../lib/releases'
+import { ago } from '../lib/format'
+import { originLabels, releaseRef, rollbackable, rollbackTarget, shortTag } from '../lib/releases'
 import { taskStore, trackTask } from '../stores/tasks'
 import type { Release } from '../types'
 import AppIcon from './AppIcon.vue'
@@ -73,17 +74,5 @@ ol { list-style: none; margin-top: 6px; display: flex; flex-direction: column; g
 li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 li.current code { font-weight: 700; }
 code { font-size: 11px; background: #fff; padding: 1px 5px; border-radius: 4px; }
-.muted { color: #999; }
-.link { background: none; border: none; color: #667eea; cursor: pointer; font-size: 12px; padding: 0; }
-.link:disabled { opacity: .5; cursor: wait; }
-.btn-ghost { padding: 6px 12px; background: white; border: 1px solid #e2e2e2; border-radius: 6px; cursor: pointer; font-size: 13px; color: #555; }
-.btn-ghost:hover { background: #f5f5f5; }
-.btn-ghost.block { display: block; width: 100%; text-align: center; margin-top: 8px; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e0; display: inline-block; }
-.dot.running { background: #38a169; }
-.dot.deploying { background: #d69e2e; }
-.dot.error { background: #e53e3e; }
-.dot.stopped { background: #a0aec0; }
-.feedback { margin-top: 8px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
-.feedback.err { background: #fff5f5; color: #c53030; }
+.dot { width: 7px; height: 7px; }
 </style>

@@ -25,7 +25,7 @@ func TestBuildDiscovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		providers, resolved, err := buildProviders(cfg)
+		providers, resolved, err := buildConfig(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestBuildDiscovery(t *testing.T) {
 	} {
 		cfg, err := config.Parse([]byte(discoveryProviders + catalogue))
 		if err == nil {
-			providers, resolved, berr := buildProviders(cfg)
+			providers, resolved, berr := buildConfig(cfg)
 			if berr != nil {
 				t.Fatal(berr)
 			}

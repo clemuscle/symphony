@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/database"
@@ -23,6 +24,7 @@ import (
 	"github.com/clemuscle/symphony/internal/provider/fake"
 	"github.com/clemuscle/symphony/internal/provider/notifications/slack"
 	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -41,10 +43,10 @@ func TestApprovals(t *testing.T) {
 	rt := fake.NewRuntime("docker-local", false)
 	providers := provider.NewRegistry()
 	providers.RegisterRuntime(rt, true)
-	envs := environments.NewHolder([]environments.Environment{
+	envs := environments.List{
 		{Name: "staging", Runtime: "docker-local"},
 		{Name: "production", Runtime: "docker-local", Protected: true, Approval: environments.ApprovalLead},
-	})
+	}
 	stacks := gitops.NewStackLoader(providers, nil, gitops.StackSource{})
 
 	// Canal Slack de l'équipe : un faux webhook qui garde les messages
@@ -60,7 +62,11 @@ func TestApprovals(t *testing.T) {
 		t.Fatal(err)
 	}
 	providers.RegisterNotifications(channel)
-	notifier := notify.New(providers, &notify.Settings{URL: "https://symphony.test", Teams: map[string][]string{"team-payments": {"slack-payments"}}})
+	live := app.NewLive(&app.Settings{
+		Environments:  envs,
+		Notifications: &notify.Settings{URL: "https://symphony.test", Teams: map[string][]string{"team-payments": {"slack-payments"}}},
+	})
+	notifier := notify.New(providers, func() *notify.Settings { return live.Get().Notifications })
 	expect := func(want string) {
 		t.Helper()
 		select {
@@ -73,8 +79,9 @@ func TestApprovals(t *testing.T) {
 		}
 	}
 
-	runner := tasks.NewRunner(db, providers)
-	RegisterTasks(runner, TaskDeps{Providers: providers, DB: db, Stacks: stacks, Envs: envs, Store: catalogue.NewStore(), Notify: notifier})
+	runner := tasks.NewRunner(db, providers.CI)
+	d := &app.Deps{Providers: providers, DB: db, Stacks: stacks, Runner: runner, Live: live, Store: catalogue.NewStore(), Notify: notifier}
+	workflows.Register(d)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runner.StartWorkers(ctx, 1) // sans reprendre les tâches des autres tests
@@ -90,13 +97,13 @@ func TestApprovals(t *testing.T) {
 	})
 
 	r := chi.NewRouter()
-	r.Post("/deployments", Deploy(providers, db, stacks, envs, runner))
-	r.Post("/projects/{name}/promote", Promote(providers, db, stacks, envs, runner))
-	r.Post("/projects/{name}/rollback", Rollback(providers, db, stacks, envs, runner))
-	r.Get("/approvals", ListApprovals(db))
-	r.Get("/releases", ListReleases(db))
-	r.Post("/tasks/{id}/approve", DecideTask(db, runner, notifier, true))
-	r.Post("/tasks/{id}/reject", DecideTask(db, runner, notifier, false))
+	r.Post("/deployments", Deploy(d))
+	r.Post("/projects/{name}/promote", Promote(d))
+	r.Post("/projects/{name}/rollback", Rollback(d))
+	r.Get("/approvals", ListApprovals(d))
+	r.Get("/releases", ListReleases(d))
+	r.Post("/tasks/{id}/approve", DecideTask(d, true))
+	r.Post("/tasks/{id}/reject", DecideTask(d, false))
 
 	call := func(u *auth.User, method, path string, body any) (int, []byte) {
 		t.Helper()

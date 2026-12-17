@@ -10,9 +10,12 @@ import (
 
 var version = "dev"
 
-// routes : routes facultatives, ajoutées par les fichiers que la stack a
+// routes et middlewares facultatifs, ajoutés par les fichiers que la stack a
 // créés selon ses paramètres (metrics.go)
-var routes []func(*http.ServeMux)
+var (
+	routes      []func(*http.ServeMux)
+	middlewares []func(http.Handler) http.Handler
+)
 
 func main() {
 	// HEALTHCHECK de l'image (scratch : ni curl ni wget) : interroge /healthz
@@ -30,7 +33,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         addr,
-		Handler:      newMux(),
+		Handler:      newHandler(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -65,6 +68,15 @@ func newMux() *http.ServeMux {
 		add(mux)
 	}
 	return mux
+}
+
+// newHandler : les routes, enveloppées par les middlewares
+func newHandler() http.Handler {
+	var h http.Handler = newMux()
+	for _, m := range middlewares {
+		h = m(h)
+	}
+	return h
 }
 
 func logLevel(s string) slog.Level {

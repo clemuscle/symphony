@@ -72,6 +72,4 @@ async function trigger() {
 .btn { width: 100%; padding: 9px; background: #667eea; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; margin-top: 6px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .action-task { margin-top: 8px; }
-.feedback { margin-top: 8px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
-.feedback.err { background: #fff5f5; color: #c53030; }
 </style>

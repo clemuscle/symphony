@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/provider/forge"
 )
 
 // TestPushFiles : un seul commit (arbre, commit, branche), quel que soit le
@@ -47,7 +48,7 @@ func TestPushFiles(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("gh", "tok", "").WithAPIURL(srv.URL)
+	p := withAPI(New("gh", "tok", ""), srv.URL)
 	err := p.PushFiles("me/api", "main", map[string]string{
 		"Dockerfile":               "FROM scratch\n",
 		".github/workflows/ci.yml": "on: push\n",
@@ -79,7 +80,7 @@ func TestCreateRepo(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("gh", "tok", "").WithAPIURL(srv.URL)
+	p := withAPI(New("gh", "tok", ""), srv.URL)
 	repo, err := p.CreateRepo(providerReq("api", "acme"))
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +118,7 @@ func TestEnsureWebhook(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	p := New("gh", "tok", "").WithAPIURL(srv.URL)
+	p := withAPI(New("gh", "tok", ""), srv.URL)
 	if err := p.EnsureWebhook("me/api", "https://symphony/webhooks/github", "nouveau"); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestListGroupRepos(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	p := New("github", "t", "").WithAPIURL(srv.URL)
+	p := withAPI(New("github", "t", ""), srv.URL)
 	repos, err := p.ListGroupRepos("acme")
 	if err != nil || len(repos) != 1 || repos[0].Path != "acme/api" {
 		t.Errorf("organisation : %+v %v", repos, err)
@@ -166,4 +167,10 @@ func TestListGroupRepos(t *testing.T) {
 	if _, err := p.ListGroupRepos("inconnu"); err == nil {
 		t.Error("compte absent : erreur attendue")
 	}
+}
+
+// withAPI : p sur une autre API GitHub (serveur de test)
+func withAPI(p *Provider, apiURL string) *Provider {
+	p.api = forge.GitHub(apiURL, "tok")
+	return p
 }

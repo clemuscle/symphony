@@ -114,7 +114,13 @@
           "protected": true,
           "approval": "lead"
         }
-      ]
+      ],
+      "platform": "gitlab",
+      "links": {
+        "repo": "http://localhost:8929/apps/orders-api",
+        "pipelines": "http://localhost:8929/apps/orders-api/-/pipelines",
+        "fiche": "http://localhost:8929/apps/orders-api/-/blob/main/catalog-info.yaml"
+      }
     },
     {
       "id": 4,
@@ -226,7 +232,13 @@
           "protected": true,
           "approval": "lead"
         }
-      ]
+      ],
+      "platform": "gitlab",
+      "links": {
+        "repo": "http://localhost:8929/services/invoice-service",
+        "pipelines": "http://localhost:8929/services/invoice-service/-/pipelines",
+        "fiche": "http://localhost:8929/services/invoice-service/-/blob/main/catalog-info.yaml"
+      }
     },
     {
       "id": 3,
@@ -378,7 +390,13 @@
           "protected": true,
           "approval": "lead"
         }
-      ]
+      ],
+      "platform": "gitlab",
+      "links": {
+        "repo": "http://localhost:8929/apps/payment-api",
+        "pipelines": "http://localhost:8929/apps/payment-api/-/pipelines",
+        "fiche": "http://localhost:8929/apps/payment-api/-/blob/main/catalog-info.yaml"
+      }
     },
     {
       "id": 2,
@@ -507,7 +525,13 @@
           "protected": true,
           "approval": "lead"
         }
-      ]
+      ],
+      "platform": "gitlab",
+      "links": {
+        "repo": "http://localhost:8929/apps/auth-service",
+        "pipelines": "http://localhost:8929/apps/auth-service/-/pipelines",
+        "fiche": "http://localhost:8929/apps/auth-service/-/blob/main/catalog-info.yaml"
+      }
     },
     {
       "id": 1,
@@ -629,7 +653,13 @@
           "protected": true,
           "approval": "lead"
         }
-      ]
+      ],
+      "platform": "gitlab",
+      "links": {
+        "repo": "http://localhost:8929/apps/notification-service",
+        "pipelines": "http://localhost:8929/apps/notification-service/-/pipelines",
+        "fiche": "http://localhost:8929/apps/notification-service/-/blob/main/catalog-info.yaml"
+      }
     }
   ],
   "/deployments": [
@@ -2383,24 +2413,59 @@
   },
   "/providers": {
     "ci": [
-      "gitlab-ci"
+      {
+        "id": "gitlab-ci",
+        "type": "gitlab_ci",
+        "default": true,
+        "platform": "gitlab"
+      }
     ],
     "identity": [
-      "keycloak"
+      {
+        "id": "keycloak",
+        "type": "keycloak",
+        "default": true
+      }
     ],
     "registry": [
-      "gitlab-registry"
+      {
+        "id": "gitlab-registry",
+        "type": "gitlab_registry",
+        "default": true,
+        "platform": "gitlab"
+      }
     ],
     "runtime": [
-      "argocd-k3s",
-      "docker-local"
+      {
+        "id": "argocd-k3s",
+        "type": "argocd",
+        "default": false
+      },
+      {
+        "id": "docker-local",
+        "type": "docker",
+        "default": true
+      }
     ],
     "scm": [
-      "gitlab-local"
+      {
+        "id": "gitlab-local",
+        "type": "gitlab",
+        "default": true,
+        "platform": "gitlab"
+      }
     ],
     "secrets": [
-      "env",
-      "vault"
+      {
+        "id": "env",
+        "type": "env",
+        "default": false
+      },
+      {
+        "id": "vault",
+        "type": "vault",
+        "default": true
+      }
     ]
   },
   "images": {

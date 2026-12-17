@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -58,9 +59,11 @@ type Stack struct {
 	// Files : fichiers du squelette créés sous condition
 	Files []FileRule `json:"files,omitempty"`
 	// Kubernetes : manifests fournis par la stack (chemins dans le repo créé)
-	Kubernetes *Kubernetes `json:"kubernetes,omitempty"`
+	Kubernetes *catalogue.Kubernetes `json:"kubernetes,omitempty"`
 	// Infra : l'infra du service (manifests d'opérateurs), appliquée avec lui
 	Infra *catalogue.Infra `json:"infra,omitempty"`
+	// Metrics : où le service expose ses métriques Prometheus
+	Metrics *MetricsRule `json:"metrics,omitempty"`
 	// Legacy : décrite par template.yaml (kind GoldenPath), à renommer
 	Legacy bool `json:"-"`
 }
@@ -72,11 +75,11 @@ type FileRule struct {
 	When When   `yaml:"when" json:"when"`
 }
 
-// Kubernetes : chart Helm ou base Kustomize du service, dans son repo. Le
-// runtime argocd s'en sert à la place des manifests qu'il génère.
-type Kubernetes struct {
-	Helm      string `yaml:"helm,omitempty"      json:"helm,omitempty"`
-	Kustomize string `yaml:"kustomize,omitempty" json:"kustomize,omitempty"`
+// MetricsRule : chemin des métriques Prometheus du service ({{params.x}}
+// remplacés), s'il en expose selon ses paramètres (when, facultatif)
+type MetricsRule struct {
+	Path string `yaml:"path" json:"path"`
+	When When   `yaml:"when,omitempty" json:"when,omitempty"`
 }
 
 // stackDoc est le format de <dossier>/stack.yaml
@@ -106,18 +109,17 @@ type stackDoc struct {
 		CITemplates map[string]string `yaml:"ci_templates"`
 		// Runtime par environnement, à la place de celui de la configuration
 		// (ex. staging: argocd pour une API sur Kubernetes dès staging)
-		Environments map[string]string `yaml:"environments"`
-		Parameters   []Parameter       `yaml:"parameters"`
-		Files        []FileRule        `yaml:"files"`
-		Kubernetes   *Kubernetes       `yaml:"kubernetes"`
-		Infra        *catalogue.Infra  `yaml:"infra"`
+		Environments map[string]string     `yaml:"environments"`
+		Parameters   []Parameter           `yaml:"parameters"`
+		Files        []FileRule            `yaml:"files"`
+		Kubernetes   *catalogue.Kubernetes `yaml:"kubernetes"`
+		Infra        *catalogue.Infra      `yaml:"infra"`
+		Metrics      *MetricsRule          `yaml:"metrics"`
 	} `yaml:"spec"`
 }
 
 // Plateformes des CI (provider.SCMProvider.Platform)
-var ciPlatforms = []string{"gitlab", "github"}
-
-var stackNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+var ciPlatforms = []string{provider.PlatformGitLab, provider.PlatformGitHub}
 
 // parseStack lit le stack.yaml (ou template.yaml) du dossier dir. Le nom de
 // la stack doit être celui du dossier, ce qui garantit des id uniques.
@@ -136,8 +138,8 @@ func parseStack(dir, file, content string) (Stack, error) {
 		return Stack{}, fmt.Errorf("kind %q, attendu Stack", doc.Kind)
 	}
 	name := doc.Metadata.Name
-	if !stackNameRe.MatchString(name) {
-		return Stack{}, fmt.Errorf("metadata.name %q invalide (minuscules, chiffres, tirets)", name)
+	if err := provider.CheckName("metadata.name", name); err != nil {
+		return Stack{}, err
 	}
 	if name != path.Base(dir) {
 		return Stack{}, fmt.Errorf("metadata.name %q différent du dossier %q", name, path.Base(dir))
@@ -151,7 +153,7 @@ func parseStack(dir, file, content string) (Stack, error) {
 		ciTemplates[""] = doc.Spec.CITemplate
 	case len(doc.Spec.CITemplates) > 0:
 		for platform, file := range doc.Spec.CITemplates {
-			if !contains(ciPlatforms, platform) {
+			if !slices.Contains(ciPlatforms, platform) {
 				return Stack{}, fmt.Errorf("spec.ci_templates.%s : plateforme inconnue (%s)", platform, strings.Join(ciPlatforms, ", "))
 			}
 			ciTemplates[platform] = file
@@ -214,6 +216,15 @@ func parseStack(dir, file, content string) (Stack, error) {
 		}
 	}
 
+	if m := doc.Spec.Metrics; m != nil {
+		if !strings.HasPrefix(m.Path, "/") && !strings.HasPrefix(m.Path, "{{params.") {
+			return Stack{}, fmt.Errorf("spec.metrics.path %q : chemin HTTP attendu (ex. /metrics)", m.Path)
+		}
+		if err := params.checkWhen(m.When, len(doc.Spec.Parameters)); err != nil {
+			return Stack{}, fmt.Errorf("spec.metrics.when: %w", err)
+		}
+	}
+
 	title := doc.Metadata.Title
 	if title == "" {
 		title = name
@@ -243,6 +254,7 @@ func parseStack(dir, file, content string) (Stack, error) {
 		Files:        doc.Spec.Files,
 		Kubernetes:   doc.Spec.Kubernetes,
 		Infra:        doc.Spec.Infra,
+		Metrics:      doc.Spec.Metrics,
 		Legacy:       legacy,
 	}, nil
 }
@@ -298,34 +310,34 @@ func (s Stack) ciTemplateFor(platform string) (string, error) {
 // CI tourne sur son SCM et qu'elle a une CI pour cette plateforme. Renvoie la
 // stack avec les providers résolus (les vides désignent ceux par défaut ; le
 // registry reste vide s'il n'y en a pas).
-func resolveProviders(s Stack, providers *provider.Registry) (Stack, error) {
-	scm, err := providers.SCM(s.SCMProvider)
+func resolveProviders(s Stack, providers provider.Directory) (Stack, error) {
+	scm, err := providers.Lookup(provider.KindSCM, s.SCMProvider)
 	if err != nil {
 		return s, fmt.Errorf("scm provider: %w", err)
 	}
-	ci, err := providers.CI(s.CIProvider)
+	ci, err := providers.Lookup(provider.KindCI, s.CIProvider)
 	if err != nil {
 		return s, fmt.Errorf("ci provider: %w", err)
 	}
 	if err := provider.CheckCompatible(scm, ci); err != nil {
 		return s, err
 	}
-	if s.CITemplate, err = s.ciTemplateFor(scm.Platform()); err != nil {
+	if s.CITemplate, err = s.ciTemplateFor(scm.Platform); err != nil {
 		return s, err
 	}
-	s.SCMProvider, s.CIProvider = scm.ID(), ci.ID()
-	if reg, err := providers.GetRegistry(s.RegProvider); err == nil {
-		s.RegProvider = reg.ID()
+	s.SCMProvider, s.CIProvider = scm.ID, ci.ID
+	if reg, err := providers.Lookup(provider.KindRegistry, s.RegProvider); err == nil {
+		s.RegProvider = reg.ID
 	} else if s.RegProvider != "" {
 		return s, fmt.Errorf("registry provider: %w", err)
 	}
-	rt, err := providers.Runtime(s.RTProvider)
+	rt, err := providers.Lookup(provider.KindRuntime, s.RTProvider)
 	if err != nil {
 		return s, fmt.Errorf("runtime provider: %w", err)
 	}
-	s.RTProvider = rt.ID()
+	s.RTProvider = rt.ID
 	for env, id := range s.Environments {
-		if _, err := providers.Runtime(id); err != nil {
+		if _, err := providers.Lookup(provider.KindRuntime, id); err != nil {
 			return s, fmt.Errorf("environments.%s: runtime provider: %w", env, err)
 		}
 	}
@@ -344,11 +356,7 @@ func checkFiles(s Stack, exists map[string]bool) error {
 		return fmt.Errorf("skeleton %s introuvable ou vide", s.Skeleton)
 	}
 	if k := s.Kubernetes; k != nil {
-		dir, marker := k.Kustomize, "kustomization.yaml"
-		if k.Helm != "" {
-			dir, marker = k.Helm, "Chart.yaml"
-		}
-		want := path.Join(dir, marker)
+		want := k.Marker()
 		found := false
 		for f := range exists {
 			if strings.HasPrefix(f, s.Skeleton+"/") && RepoPath(s, f) == want {
@@ -386,7 +394,7 @@ func hasPrefix(exists map[string]bool, prefix string) bool {
 // (stack.yaml ou template.yaml), fichiers présents dans exists, et providers
 // existants et compatibles si providers n'est pas nil (symphony validate sans
 // configuration). La stack renvoyée a ses providers résolus.
-func CheckStack(dir, file, content string, exists map[string]bool, providers *provider.Registry) (Stack, error) {
+func CheckStack(dir, file, content string, exists map[string]bool, providers provider.Directory) (Stack, error) {
 	s, err := parseStack(dir, file, content)
 	if err == nil {
 		err = checkFiles(s, exists)
@@ -427,19 +435,7 @@ func (s Stack) Keep(p string, values map[string]any) bool {
 	return true
 }
 
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
-var (
-	envNameRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	secretNameRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
-)
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // CheckInfra vérifie l'infra d'une stack (ou d'une fiche) : un dossier du
 // repo, et des variables lues dans les secrets que cette infra crée
@@ -452,11 +448,24 @@ func CheckInfra(in *catalogue.Infra) error {
 		if !envNameRe.MatchString(name) {
 			return fmt.Errorf("env.%s : nom de variable invalide", name)
 		}
-		if !secretNameRe.MatchString(ref.Secret) || ref.Key == "" {
+		if provider.CheckName("secret", ref.Secret) != nil || ref.Key == "" {
 			return fmt.Errorf("env.%s : secret (nom DNS, sans le préfixe du déploiement) et key requis", name)
 		}
 	}
 	return nil
+}
+
+// MetricsPath : le chemin des métriques du service créé avec ces paramètres,
+// vide s'il n'en expose pas
+func (s Stack) MetricsPath(params map[string]any) string {
+	if s.Metrics == nil || (len(s.Metrics.When) > 0 && !s.Metrics.When.Match(params)) {
+		return ""
+	}
+	p := strings.NewReplacer(s.ParamPlaceholders(params)...).Replace(s.Metrics.Path)
+	if !strings.HasPrefix(p, "/") {
+		return "" // paramètre mal saisi : pas de scrape plutôt qu'un chemin faux
+	}
+	return p
 }
 
 // InfraKept : l'infra de la stack, si son dossier est dans les fichiers du

@@ -6,31 +6,13 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
-)
 
-func TestNormalize(t *testing.T) {
-	cases := map[[2]string]string{
-		{"queued", ""}:                   "pending",
-		{"waiting", ""}:                  "pending",
-		{"in_progress", ""}:              "running",
-		{"completed", "success"}:         "success",
-		{"completed", "failure"}:         "failed",
-		{"completed", "timed_out"}:       "failed",
-		{"completed", "startup_failure"}: "failed",
-		{"completed", "cancelled"}:       "canceled",
-		{"completed", "skipped"}:         "skipped",
-	}
-	for in, want := range cases {
-		if got := Normalize(in[0], in[1]); got != want {
-			t.Errorf("Normalize(%s, %s) = %s, attendu %s", in[0], in[1], got, want)
-		}
-	}
-}
+	"github.com/clemuscle/symphony/internal/provider/forge"
+)
 
 // TestTriggerPipeline : id du run renvoyé par l'API (return_run_details), ou
 // retrouvé dans la liste des runs quand l'API répond 204
 func TestTriggerPipeline(t *testing.T) {
-	dispatchWait = 3 * time.Second
 	for _, withDetails := range []bool{true, false} {
 		var inputs map[string]string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +40,7 @@ func TestTriggerPipeline(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		}))
-		p := New("gha", "tok").WithAPIURL(srv.URL)
+		p := withAPI(New("gha", "tok"), srv.URL)
 		pl, err := p.TriggerPipeline("me/api", "main", map[string]string{"SYMPHONY_ACTION": "rollback"})
 		srv.Close()
 		if err != nil {
@@ -83,11 +65,18 @@ func TestGetPipeline(t *testing.T) {
 			"created_at":"2026-10-15T10:00:00Z","updated_at":"2026-10-15T10:05:00Z"}`))
 	}))
 	defer srv.Close()
-	pl, err := New("gha", "tok").WithAPIURL(srv.URL).GetPipeline("me/api", "7")
+	pl, err := withAPI(New("gha", "tok"), srv.URL).GetPipeline("me/api", "7")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pl.ID != "7" || pl.Status != "failed" || pl.FinishedAt == nil || pl.FinishedAt.Sub(pl.CreatedAt) != 5*time.Minute {
 		t.Errorf("pipeline = %+v", pl)
 	}
+}
+
+// withAPI : p sur une autre API GitHub (serveur de test)
+func withAPI(p *Provider, apiURL string) *Provider {
+	p.api = forge.GitHub(apiURL, "tok")
+	p.dispatchWait = 3 * time.Second
+	return p
 }

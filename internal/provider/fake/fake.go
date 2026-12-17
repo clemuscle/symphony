@@ -21,7 +21,6 @@ type Forge struct {
 	mu        sync.Mutex
 	files     map[string]map[string]string // repo → chemin → contenu
 	pipelines map[string][]provider.Pipeline
-	webhooks  map[string]string // repo → url
 	Registry  *Registry
 	pushes    int
 }
@@ -30,7 +29,6 @@ func NewForge(reg *Registry) *Forge {
 	return &Forge{
 		files:     map[string]map[string]string{},
 		pipelines: map[string][]provider.Pipeline{},
-		webhooks:  map[string]string{},
 		Registry:  reg,
 	}
 }
@@ -78,7 +76,7 @@ func (f *Forge) push(repo string, files map[string]string) {
 	id := fmt.Sprint(f.pushes)
 	now := time.Now()
 	f.pipelines[repo] = append([]provider.Pipeline{{
-		ID: id, Status: "success", Ref: "main", CreatedAt: now, FinishedAt: &now,
+		ID: id, Status: provider.PipelineSuccess, Ref: provider.DefaultBranch, CreatedAt: now, FinishedAt: &now,
 		WebURL: "http://forge/" + repo + "/-/pipelines/" + id,
 	}}, f.pipelines[repo]...)
 	if f.Registry != nil {
@@ -89,7 +87,10 @@ func (f *Forge) push(repo string, files map[string]string) {
 type forgeSCM struct{ f *Forge }
 
 func (s forgeSCM) ID() string       { return "gitlab" }
-func (s forgeSCM) Platform() string { return "gitlab" }
+func (s forgeSCM) Platform() string { return provider.PlatformGitLab }
+func (s forgeSCM) FileURL(web, branch, path string) string {
+	return web + "/-/blob/" + branch + "/" + path
+}
 
 func (s forgeSCM) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, error) {
 	s.f.mu.Lock()
@@ -103,11 +104,7 @@ func (s forgeSCM) CreateRepo(req provider.CreateRepoRequest) (*provider.Repo, er
 	}
 	s.f.files[path] = map[string]string{}
 	return &provider.Repo{ID: path, Name: req.Name, Path: path, WebURL: "http://forge/" + path,
-		HTTPCloneURL: "http://forge/" + path + ".git", DefaultBranch: "main"}, nil
-}
-
-func (s forgeSCM) PushFile(repo, _, path, content, _ string) error {
-	return s.PushFiles(repo, "main", map[string]string{path: content}, "")
+		HTTPCloneURL: "http://forge/" + path + ".git", DefaultBranch: provider.DefaultBranch}, nil
 }
 
 func (s forgeSCM) PushFiles(repo, _ string, files map[string]string, msg string) error {
@@ -139,7 +136,7 @@ func (s forgeSCM) ListGroupRepos(group string) ([]provider.Repo, error) {
 	for _, r := range s.f.Repos() {
 		if strings.HasPrefix(r, group+"/") {
 			out = append(out, provider.Repo{ID: r, Name: r[strings.LastIndex(r, "/")+1:], Path: r,
-				WebURL: "http://forge/" + r, DefaultBranch: "main"})
+				WebURL: "http://forge/" + r, DefaultBranch: provider.DefaultBranch})
 		}
 	}
 	if len(out) == 0 {
@@ -192,17 +189,12 @@ func (s forgeSCM) DeleteRepo(repo string) error {
 	return nil
 }
 
-func (s forgeSCM) EnsureWebhook(repo, url, _ string) error {
-	s.f.mu.Lock()
-	defer s.f.mu.Unlock()
-	s.f.webhooks[repo] = url
-	return nil
-}
+func (s forgeSCM) EnsureWebhook(_, _, _ string) error { return nil }
 
 type forgeCI struct{ f *Forge }
 
 func (c forgeCI) ID() string                            { return "gitlab-ci" }
-func (c forgeCI) Platform() string                      { return "gitlab" }
+func (c forgeCI) Platform() string                      { return provider.PlatformGitLab }
 func (c forgeCI) ConfigFile() string                    { return ".gitlab-ci.yml" }
 func (c forgeCI) PipelinesURL(repoWebURL string) string { return repoWebURL + "/-/pipelines" }
 
@@ -302,6 +294,7 @@ func (r *Runtime) Type() string {
 	return "fake"
 }
 func (r *Runtime) SecretRefs() bool { return r.refs }
+func (r *Runtime) Kubernetes() bool { return r.Kind == "argocd" }
 
 func (r *Runtime) Deploy(req provider.DeployRequest) (*provider.Deployment, error) {
 	r.mu.Lock()
@@ -312,7 +305,7 @@ func (r *Runtime) Deploy(req provider.DeployRequest) (*provider.Deployment, erro
 	}
 	d := provider.Deployment{
 		ID: req.Name, Name: req.Name, Project: req.Project, Environment: req.Environment,
-		Image: image, Status: "running", URL: "http://" + req.Name + ".test", CreatedAt: time.Now(),
+		Image: image, Status: provider.DeploymentRunning, URL: "http://" + req.Name + ".test", CreatedAt: time.Now(),
 	}
 	r.deps[req.Name] = d
 	r.LastEnv[req.Name] = req.EnvVars
@@ -333,8 +326,8 @@ func (r *Runtime) set(id, status string) error {
 	return nil
 }
 
-func (r *Runtime) Stop(id string) error    { return r.set(id, "stopped") }
-func (r *Runtime) Restart(id string) error { return r.set(id, "running") }
+func (r *Runtime) Stop(id string) error    { return r.set(id, provider.DeploymentStopped) }
+func (r *Runtime) Restart(id string) error { return r.set(id, provider.DeploymentRunning) }
 
 func (r *Runtime) Status(id string) (*provider.Deployment, error) {
 	r.mu.Lock()

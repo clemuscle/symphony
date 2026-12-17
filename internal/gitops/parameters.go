@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -255,7 +256,7 @@ func checkValue(p Parameter, v any) error {
 		}
 	case "choice":
 		s, ok := v.(string)
-		if !ok || !contains(p.Choices, s) {
+		if !ok || !slices.Contains(p.Choices, s) {
 			return fmt.Errorf("%v n'est pas l'un des choix (%s)", v, strings.Join(p.Choices, ", "))
 		}
 	case "number":

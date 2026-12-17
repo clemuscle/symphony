@@ -5,27 +5,20 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync/atomic"
 )
 
-// Policy : règles de sécurité HTTP issues de la configuration. Elle est
-// remplacée d'un bloc au rechargement de la configuration (Holder.Set).
+// Policy : règles de sécurité HTTP issues de la configuration, remplacées
+// d'un bloc au rechargement
 type Policy struct {
 	Auth        *Authenticator // nil : authentification désactivée
 	CORSOrigins []string
 }
 
-// Holder porte la Policy courante ; routes et middlewares passent par lui
-type Holder struct{ p atomic.Pointer[Policy] }
+// Holder applique la Policy en place, lue à chaque requête ; routes et
+// middlewares passent par lui
+type Holder struct{ get func() *Policy }
 
-func NewHolder(p *Policy) *Holder {
-	h := &Holder{}
-	h.Set(p)
-	return h
-}
-
-func (h *Holder) Set(p *Policy) { h.p.Store(p) }
-func (h *Holder) get() *Policy  { return h.p.Load() }
+func NewHolder(policy func() *Policy) *Holder { return &Holder{get: policy} }
 
 // IsRoleGroup indique si le groupe g donne un rôle (ce n'est pas une équipe)
 func (h *Holder) IsRoleGroup(g string) bool {

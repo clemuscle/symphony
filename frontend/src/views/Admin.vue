@@ -19,7 +19,7 @@
     <template v-else>
       <div class="summary" :class="issues.length ? 'warn' : 'ok'">
         <template v-if="issues.length">
-          <strong>{{ issues.length }} point{{ issues.length > 1 ? 's' : '' }} à regarder</strong>
+          <strong>{{ issues.length }} point{{ plural(issues.length) }} à regarder</strong>
           <ul><li v-for="i in issues" :key="i">{{ i }}</li></ul>
         </template>
         <strong v-else><AppIcon name="ok" /> Tout est chargé, aucun provider en erreur</strong>
@@ -77,7 +77,7 @@
               <td><code>{{ p.id }}</code> <span class="badge" v-if="p.default">par défaut</span></td>
               <td>{{ p.type || '—' }}</td>
               <td>
-                <span class="dot" :class="state(p).level"></span>
+                <span class="dot" :class="dotLevel(state(p).level)"></span>
                 <span :class="['state-text', state(p).level]">{{ state(p).text }}</span>
                 <span class="muted" v-if="checkOf(p)"> · {{ checkOf(p)!.duration_ms }} ms</span>
               </td>
@@ -176,7 +176,7 @@
                 <td v-if="src.error" colspan="2"><span class="state-text error">{{ src.error }}</span></td>
                 <template v-else>
                   <td>{{ src.repos }} <span class="muted">
-                    ({{ src.no_fiche }} sans fiche<template v-if="src.excluded">, {{ src.excluded }} exclu{{ src.excluded > 1 ? 's' : '' }}</template>)</span></td>
+                    ({{ src.no_fiche }} sans fiche<template v-if="src.excluded">, {{ src.excluded }} exclu{{ plural(src.excluded) }}</template>)</span></td>
                   <td>
                     <span class="chip" v-for="p in src.projects" :key="p" :class="{ new: src.imported.includes(p) }"
                       :title="src.imported.includes(p) ? 'ajouté à ce scan' : ''">{{ p }}</span>
@@ -208,7 +208,7 @@
           <thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Sur</th><th>Détails</th></tr></thead>
           <tbody>
             <tr v-for="a in audit" :key="a.id">
-              <td class="muted nowrap" :title="new Date(a.created_at).toLocaleString('fr-FR')">{{ ago(a.created_at) }}</td>
+              <td class="muted nowrap" :title="dateTime(a.created_at)">{{ ago(a.created_at) }}</td>
               <td>{{ a.user_id }}</td>
               <td><code>{{ a.action }}</code></td>
               <td>{{ a.resource }}</td>
@@ -223,9 +223,11 @@
 </template>
 
 <script setup lang="ts">
+import { dotLevel } from '../lib/status'
 import { computed, onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
-import { ago, kindLabels, problems, providerState, stackName } from '../lib/admin'
+import { kindLabels, problems, providerState, stackName } from '../lib/admin'
+import { ago, dateTime, plural } from '../lib/format'
 import AppIcon from '../components/AppIcon.vue'
 import type { AdminStatus, AuditEntry, ProviderCheck, ProviderStatus } from '../types'
 
@@ -271,8 +273,7 @@ async function runChecks() {
 async function sync() {
   syncing.value = true
   try {
-    await api.sync()
-    await new Promise(r => setTimeout(r, 1500))
+    await api.sync() // répond une fois fiches et stacks relues
     await load()
   } catch (e) {
     error.value = errorMessage(e)
@@ -288,15 +289,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
-h2 { font-size: 22px; font-weight: 700; }
-.subtitle { color: #888; font-size: 13px; margin-top: 4px; }
 .actions { display: flex; gap: 8px; }
 .btn { padding: 8px 16px; background: white; border: 1px solid #ddd; border-radius: 8px; cursor: pointer; font-size: 14px; }
 .btn:disabled { opacity: .6; cursor: default; }
 .btn.small { padding: 4px 12px; font-size: 13px; }
-.state { color: #888; padding: 60px; text-align: center; }
-.state.err { color: #c53030; }
 .summary { border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 14px; }
 .summary.ok { background: #f0fff4; border: 1px solid #9ae6b4; color: #276749; }
 .summary.warn { background: #fffbeb; border: 1px solid #fbd38d; color: #92400e; }
@@ -308,7 +304,6 @@ h2 { font-size: 22px; font-weight: 700; }
 .facts { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; font-size: 14px; }
 .facts dt { color: #888; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: #f4f4f8; padding: 1px 6px; border-radius: 4px; }
-.muted { color: #888; }
 .small-text { font-size: 13px; margin-bottom: 10px; }
 .chip.new { background: #f0fff4; color: #276749; }
 .chip { display: inline-block; font-size: 12px; padding: 2px 10px; border-radius: 20px; background: #ebf4ff; color: #4c51bf; margin: 0 6px 4px 0; }
@@ -324,10 +319,8 @@ th { text-align: left; color: #888; font-weight: 500; font-size: 12px; padding: 
 td { padding: 8px; border-bottom: 1px solid #f4f4f4; vertical-align: top; }
 .nowrap { white-space: nowrap; }
 .details { font-family: ui-monospace, monospace; font-size: 12px; color: #666; word-break: break-all; }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
-.dot.ok { background: #38a169; }
-.dot.error { background: #e53e3e; }
-.dot.unknown { background: #cbd5e0; }
 .state-text.error { color: #c53030; word-break: break-word; }
 .state-text.unknown { color: #888; }
+.page-header { margin-bottom: 20px; }
+.dot { margin-right: 6px; vertical-align: middle; }
 </style>

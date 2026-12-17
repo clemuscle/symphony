@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,49 +9,46 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/clemuscle/symphony/internal/app"
 	"github.com/clemuscle/symphony/internal/auth"
 	"github.com/clemuscle/symphony/internal/catalogue"
 	"github.com/clemuscle/symphony/internal/database"
 	"github.com/clemuscle/symphony/internal/environments"
 	"github.com/clemuscle/symphony/internal/gitops"
 	"github.com/clemuscle/symphony/internal/provider"
-	"github.com/clemuscle/symphony/internal/tasks"
+	"github.com/clemuscle/symphony/internal/workflows"
 	"github.com/go-chi/chi/v5"
 )
 
+// CreateProjectRequest : la demande de création d'un projet
 type CreateProjectRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Namespace   string `json:"namespace"`
 	Stack       string `json:"stack"`
 	// Parameters : valeurs des paramètres de la stack (spec.parameters)
-	Parameters      map[string]any    `json:"parameters"`
-	Port            int               `json:"port"`
-	SCMProvider     string            `json:"scm_provider"`
-	RuntimeProvider string            `json:"runtime_provider"`
-	EnvVars         map[string]string `json:"env_vars"`
+	Parameters      map[string]any `json:"parameters"`
+	Port            int            `json:"port"`
+	SCMProvider     string         `json:"scm_provider"`
+	RuntimeProvider string         `json:"runtime_provider"`
 
 	// Équipe propriétaire : ses membres (et les admins) déploient le projet et
 	// lancent ses actions. Défaut : la seule équipe du créateur. Reprise dans
 	// la fiche catalogue (catalog-info.yaml), modifiable ensuite dans Git.
 	Owner string `json:"owner"`
 
-	// Fiche catalogue
-	Tier      string `json:"tier"`      // critical, standard, internal
-	Lifecycle string `json:"lifecycle"` // production, staging, experimental
+	// Fiche catalogue (catalogue.Tiers, catalogue.Lifecycles)
+	Tier      string `json:"tier"`
+	Lifecycle string `json:"lifecycle"`
 }
-
-var (
-	validTiers      = []string{"critical", "standard", "internal"}
-	validLifecycles = []string{"production", "staging", "experimental", "deprecated"}
-)
 
 // CreateProject valide la demande puis lance la création en tâche (202) :
 // repo, squelette, fiche catalogue, webhook et première pipeline
-func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops.StackLoader, envs *environments.Holder, runner *tasks.Runner) http.HandlerFunc {
+func CreateProject(d *app.Deps) http.HandlerFunc {
+	providers, db, stacks, runner := d.Providers, d.DB, d.Stacks, d.Runner
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		var req CreateProjectRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			respondError(w, http.StatusBadRequest, "body invalide: "+err.Error())
@@ -58,12 +56,12 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 		}
 
 		req.Name = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(req.Name), " ", "-"))
-		if !gitops.ProjectNameRe.MatchString(req.Name) {
-			respondError(w, http.StatusBadRequest, "name invalide : minuscules, chiffres et tirets, 63 caractères max.")
+		if err := provider.CheckName("name", req.Name); err != nil {
+			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if req.Port == 0 {
-			req.Port = 8080
+			req.Port = provider.DefaultPort
 		}
 		owner, err := projectTeam(auth.UserFrom(r.Context()), strings.TrimSpace(req.Owner))
 		if err != nil {
@@ -71,18 +69,14 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 			return
 		}
 		req.Owner = owner
-		if req.Tier == "" {
-			req.Tier = "standard"
-		}
-		if req.Lifecycle == "" {
-			req.Lifecycle = "staging"
-		}
-		if !slices.Contains(validTiers, req.Tier) {
-			respondError(w, http.StatusBadRequest, fmt.Sprintf("tier invalide : %s attendu", strings.Join(validTiers, ", ")))
+		req.Tier = cmp.Or(req.Tier, catalogue.DefaultTier)
+		req.Lifecycle = cmp.Or(req.Lifecycle, catalogue.DefaultLifecycle)
+		if !slices.Contains(catalogue.Tiers, req.Tier) {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf("tier invalide : %s attendu", strings.Join(catalogue.Tiers, ", ")))
 			return
 		}
-		if !slices.Contains(validLifecycles, req.Lifecycle) {
-			respondError(w, http.StatusBadRequest, fmt.Sprintf("lifecycle invalide : %s attendu", strings.Join(validLifecycles, ", ")))
+		if !slices.Contains(catalogue.Lifecycles, req.Lifecycle) {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf("lifecycle invalide : %s attendu", strings.Join(catalogue.Lifecycles, ", ")))
 			return
 		}
 
@@ -97,16 +91,12 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		scmID := req.SCMProvider
-		if scmID == "" {
-			scmID = stack.SCMProvider
-		}
-		scm, err := providers.SCM(scmID)
+		scm, err := providers.Lookup(provider.KindSCM, cmp.Or(req.SCMProvider, stack.SCMProvider))
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "scm provider: "+err.Error())
 			return
 		}
-		ci, err := providers.CI(stack.CIProvider)
+		ci, err := providers.Lookup(provider.KindCI, stack.CIProvider)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, "ci provider: "+err.Error())
 			return
@@ -117,7 +107,8 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := checkInfraRuntimes(providers, envs, stack, req); err != nil {
+		runtime := cmp.Or(req.RuntimeProvider, stack.RTProvider)
+		if err := checkInfraRuntimes(providers, envs, stack, req.Parameters, runtime); err != nil {
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -128,18 +119,16 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 			internalError(w, r, err)
 			return
 		}
-		if busy(w, r, runner, req.Name) {
-			return
-		}
 
-		submit(w, r, runner, db, KindCreateProject, req.Name, createParams{
-			CreateProjectRequest: req,
-			SCMProvider:          scm.ID(),
-			CIProvider:           ci.ID(),
+		submit(w, r, runner, db, workflows.KindCreateProject, req.Name, workflows.CreateParams{
+			Name: req.Name, Description: req.Description, Namespace: req.Namespace, Stack: stack.ID,
+			Parameters: req.Parameters, Port: req.Port,
+			Owner: req.Owner, Tier: req.Tier, Lifecycle: req.Lifecycle,
+			SCMProvider: scm.ID, CIProvider: ci.ID, RuntimeProvider: runtime,
 		}, map[string]any{
 			"stack":    stack.ID,
 			"language": stack.Language,
-			"scm":      scm.ID(),
+			"scm":      scm.ID,
 		})
 	}
 }
@@ -147,24 +136,24 @@ func CreateProject(providers *provider.Registry, db *database.DB, stacks *gitops
 // checkInfraRuntimes : l'infra d'une stack (manifests d'opérateurs) ne
 // s'applique que sur Kubernetes ; un projet qui l'aurait est refusé si l'un de
 // ses environnements tourne sur un autre runtime, avant de créer son repo
-func checkInfraRuntimes(providers *provider.Registry, envs *environments.Holder, stack *gitops.Stack, req CreateProjectRequest) error {
-	if stack.InfraKept(req.Parameters) == nil {
+func checkInfraRuntimes(providers *provider.Registry, envs environments.List, stack *gitops.Stack, params map[string]any, runtime string) error {
+	if stack.InfraKept(params) == nil {
 		return nil
 	}
 	targets := map[string]string{} // environnement → runtime
-	if list := envs.List(); len(list) > 0 {
+	if list := envs; len(list) > 0 {
 		for _, e := range list {
 			targets[e.Name] = stack.RuntimeFor(e.Name, e.Runtime)
 		}
 	} else {
-		targets[""] = firstNonEmpty(req.RuntimeProvider, stack.RTProvider)
+		targets[""] = runtime
 	}
 	for env, id := range targets {
 		rt, err := providers.Runtime(id)
 		if err != nil {
 			return fmt.Errorf("runtime %s : %w", id, err)
 		}
-		if rt.Type() != "argocd" {
+		if !rt.Kubernetes() {
 			where := "le runtime " + rt.ID()
 			if env != "" {
 				where = fmt.Sprintf("l'environnement %s tourne sur %s (%s)", env, rt.ID(), rt.Type())
@@ -207,95 +196,18 @@ func projectTeam(u *auth.User, owner string) (string, error) {
 	return owner, nil
 }
 
-// catalogueFile construit la fiche catalogue d'un nouveau projet, poussée dans
-// son repo avec le squelette. Une fiche fournie par la stack (même nom dans
-// le skeleton) sert de base : elle peut y déclarer liens, SLO et actions.
-// kube : les manifests Kubernetes de la stack créés dans le repo (nil sinon) ;
-// infra : son infra, si elle y est.
-func catalogueFile(base string, p createParams, stack *gitops.Stack, repo *provider.Repo,
-	ci provider.CIProvider, createdBy string, kube *catalogue.Kubernetes, infra *catalogue.Infra) (string, error) {
-	svc := catalogue.Service{}
-	if base != "" {
-		var err error
-		if svc, err = gitops.ParseService(p.Name, base); err != nil {
-			return "", fmt.Errorf("fiche catalogue de la stack: %w", err)
-		}
-	}
-	svc.Metadata.Name = p.Name
-	m := &svc.Metadata
-	m.Description = firstNonEmpty(p.Description, m.Description)
-	m.Owner = firstNonEmpty(p.Owner, m.Owner, createdBy)
-	m.Tier = firstNonEmpty(p.Tier, m.Tier)
-	m.Lifecycle = firstNonEmpty(p.Lifecycle, m.Lifecycle)
-	if !slices.Contains(m.Tags, stack.Language) {
-		m.Tags = append(m.Tags, stack.Language)
-	}
-	if m.Labels == nil {
-		m.Labels = map[string]string{}
-	}
-	m.Labels["stack"] = stack.ID
-
-	sp := &svc.Spec
-	sp.Type = firstNonEmpty(sp.Type, stack.Type)
-	sp.Language = firstNonEmpty(sp.Language, stack.Language)
-	sp.Repo = repo.WebURL
-	if sp.Kubernetes == nil {
-		sp.Kubernetes = kube
-	}
-	if sp.Infra == nil {
-		sp.Infra = infra
-	}
-	sp.Links = append([]catalogue.Link{
-		{Title: "Repository", URL: repo.WebURL, Icon: "code"},
-		{Title: "Pipelines", URL: ci.PipelinesURL(repo.WebURL), Icon: "ci"},
-	}, sp.Links...)
-	if len(sp.Actions) == 0 {
-		sp.Actions = []catalogue.Action{{
-			Name:        "Relancer la pipeline",
-			Description: "Relance la pipeline CI sur main",
-		}}
-	}
-	// Les actions pipeline de la stack visent le CI du projet
-	for i := range sp.Actions {
-		if sp.Actions[i].WebhookURL == "" && sp.Actions[i].CIProvider == "" {
-			sp.Actions[i].CIProvider = ci.ID()
-		}
-	}
-
-	fiche, err := gitops.RenderFiche(svc,
-		"# Fiche catalogue du service (Component Backstage), lue par Symphony toutes les 15 s.\n"+
-			"# À tenir à jour par l'équipe : owner, tier, SLO, liens, dépendances, actions.\n")
-	if err != nil {
-		return "", fmt.Errorf("fiche catalogue: %w", err)
-	}
-	return fiche, nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // DeleteProject lance la suppression en tâche et répond 202 : GitLab purge
 // le container registry de façon asynchrone, ce qui peut prendre plusieurs
 // minutes. Pendant ce temps, ListProjects marque le projet "deleting".
 // Un projet découvert est seulement retiré de Symphony (ses déploiements
 // compris) : son repo et ses images restent. Tant que sa source le donne, le
 // retirer ne sert à rien : le scan suivant le reprendrait.
-func DeleteProject(db *database.DB, runner *tasks.Runner, discovery *gitops.Discoverer) http.HandlerFunc {
+func DeleteProject(d *app.Deps) http.HandlerFunc {
+	db, runner, discovery := d.DB, d.Runner, d.Discovery
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
-		proj, err := db.GetProjectByName(name)
-		if errors.Is(err, sql.ErrNoRows) {
-			respondError(w, http.StatusNotFound, "projet introuvable: "+name)
-			return
-		}
-		if err != nil {
-			internalError(w, r, err)
+		proj, ok := getProject(w, r, db, name)
+		if !ok {
 			return
 		}
 		discovered := proj.DiscoveredFrom != ""
@@ -305,10 +217,7 @@ func DeleteProject(db *database.DB, runner *tasks.Runner, discovery *gitops.Disc
 					"ou l'exclure (catalogue.discovery.sources[].exclude), puis le retirer de Symphony", proj.DiscoveredFrom, proj.RepoPath))
 			return
 		}
-		if busy(w, r, runner, name) {
-			return
-		}
-		submit(w, r, runner, db, KindDeleteProject, name, deleteParams{
+		submit(w, r, runner, db, workflows.KindDeleteProject, name, workflows.DeleteParams{
 			Name:        proj.Name,
 			RepoPath:    proj.RepoPath,
 			SCMProvider: proj.SCMProvider,
@@ -324,34 +233,65 @@ type projectView struct {
 	Service *catalogue.Service `json:"service"`
 	// Environnements du projet, avec son runtime dans chacun
 	Environments []environments.Environment `json:"environments"`
+	// Deleting : une suppression est en cours
+	Deleting bool `json:"deleting,omitempty"`
+	// Platform : la forge du repo (gitlab, github) ; Links : ses pages
+	Platform string       `json:"platform"`
+	Links    projectLinks `json:"links"`
 }
 
-func ListProjects(db *database.DB, store *catalogue.Store, stacks *gitops.StackLoader, envs *environments.Holder) http.HandlerFunc {
+// projectLinks : les pages du projet dans sa forge
+type projectLinks struct {
+	Repo      string `json:"repo"`
+	Pipelines string `json:"pipelines,omitempty"`
+	Fiche     string `json:"fiche,omitempty"` // la fiche, à modifier dans le repo
+}
+
+// view : le projet p tel que le voit l'interface
+func view(d *app.Deps, p database.Project, envs environments.List, deleting bool) projectView {
+	v := projectView{Project: p, Environments: projectEnvironments(envs, d.Stacks, &p), Deleting: deleting}
+	if svc, ok := d.Store.Get(p.Name); ok {
+		v.Service = &svc
+	}
+	// URL web du repo : la fiche la donne, sinon on la déduit de l'URL de clone
+	v.Links.Repo = strings.TrimSuffix(p.RepoURL, ".git")
+	if v.Service != nil && v.Service.Spec.Repo != "" {
+		v.Links.Repo = v.Service.Spec.Repo
+	}
+	if scm, err := d.Providers.SCM(p.SCMProvider); err == nil {
+		v.Platform = scm.Platform()
+		v.Links.Fiche = scm.FileURL(v.Links.Repo, p.Branch, d.Syncer.File())
+	}
+	if ci, err := d.Providers.CI(p.CIProvider); err == nil {
+		v.Links.Pipelines = ci.PipelinesURL(v.Links.Repo)
+	}
+	return v
+}
+
+func ListProjects(d *app.Deps) http.HandlerFunc {
+	db := d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
+		envs := d.Live.Get().Environments
 		projects, err := db.ListProjects()
 		if err != nil {
 			internalError(w, r, err)
 			return
 		}
 		// Suppressions en cours : tâches delete_project non terminées
-		active, err := db.ListTasks(database.TaskFilter{Unfinished: true, Limit: 1000})
+		active, err := db.ListTasks(database.TaskFilter{Unfinished: true})
 		if err != nil {
 			internalError(w, r, err)
 			return
 		}
 		deleting := map[string]bool{}
 		for _, t := range active {
-			if t.Kind == KindDeleteProject {
+			if t.Kind == workflows.KindDeleteProject {
 				deleting[t.Resource] = true
 			}
 		}
 		views := make([]projectView, len(projects))
 		for i, p := range projects {
-			p.Deleting = deleting[p.Name]
-			views[i] = projectView{Project: p, Environments: projectEnvironments(envs, stacks, &p)}
-			if svc, ok := store.Get(p.Name); ok {
-				views[i].Service = &svc
-			}
+			views[i] = view(d, p, envs, deleting[p.Name])
 		}
 		respond(w, http.StatusOK, views)
 	}
@@ -359,16 +299,12 @@ func ListProjects(db *database.DB, store *catalogue.Store, stacks *gitops.StackL
 
 // GetProjectImage renvoie l'image du projet dans son registry et ses tags,
 // pour préremplir un déploiement
-func GetProjectImage(providers *provider.Registry, db *database.DB) http.HandlerFunc {
+func GetProjectImage(d *app.Deps) http.HandlerFunc {
+	providers, db := d.Providers, d.DB
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "name")
-		proj, err := db.GetProjectByName(name)
-		if errors.Is(err, sql.ErrNoRows) {
-			respondError(w, http.StatusNotFound, "projet introuvable: "+name)
-			return
-		}
-		if err != nil {
-			internalError(w, r, err)
+		proj, ok := getProject(w, r, db, name)
+		if !ok {
 			return
 		}
 		// Projets créés avant le registry provider : registry par défaut
@@ -396,7 +332,8 @@ func GetProjectImage(providers *provider.Registry, db *database.DB) http.Handler
 	}
 }
 
-func ListRepos(providers *provider.Registry) http.HandlerFunc {
+func ListRepos(d *app.Deps) http.HandlerFunc {
+	providers := d.Providers
 	return func(w http.ResponseWriter, r *http.Request) {
 		scmID := r.URL.Query().Get("provider")
 		scm, err := providers.SCM(scmID)
@@ -411,18 +348,4 @@ func ListRepos(providers *provider.Registry) http.HandlerFunc {
 		}
 		respond(w, http.StatusOK, repos)
 	}
-}
-
-// replacePlaceholders : variables du squelette et de la CI, et
-// {{params.<nom>}} pour chaque paramètre de la stack
-func replacePlaceholders(content, name, description string, stack *gitops.Stack, port int, params map[string]any) string {
-	pairs := []string{
-		"{{SERVICE_NAME}}", name,
-		"{{SERVICE_DESCRIPTION}}", description,
-		"{{LANGUAGE}}", stack.Language,
-		"{{TYPE}}", stack.Type,
-		"{{PORT}}", fmt.Sprintf("%d", port),
-		"{{YEAR}}", fmt.Sprintf("%d", time.Now().Year()),
-	}
-	return strings.NewReplacer(append(pairs, stack.ParamPlaceholders(params)...)...).Replace(content)
 }

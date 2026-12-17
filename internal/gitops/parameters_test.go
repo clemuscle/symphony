@@ -174,3 +174,25 @@ func TestKeep(t *testing.T) {
 		t.Error("paramètre absent : condition non remplie")
 	}
 }
+
+func TestMetricsPath(t *testing.T) {
+	s := Stack{
+		Parameters: []Parameter{{Name: "metrics"}, {Name: "metrics_path"}},
+		Metrics:    &MetricsRule{Path: "{{params.metrics_path}}", When: When{"metrics": true}},
+	}
+	for _, c := range []struct {
+		values map[string]any
+		want   string
+	}{
+		{map[string]any{"metrics": true, "metrics_path": "/stats"}, "/stats"},
+		{map[string]any{"metrics": false}, ""},
+		{map[string]any{"metrics": true, "metrics_path": "stats"}, ""}, // pas un chemin
+	} {
+		if got := s.MetricsPath(c.values); got != c.want {
+			t.Errorf("MetricsPath(%v) = %q, attendu %q", c.values, got, c.want)
+		}
+	}
+	if (Stack{}).MetricsPath(nil) != "" || (Stack{Metrics: &MetricsRule{Path: "/metrics"}}).MetricsPath(nil) != "/metrics" {
+		t.Error("sans condition")
+	}
+}

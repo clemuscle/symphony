@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/clemuscle/symphony/internal/provider/forge"
 )
 
 func fakeGitHub(t *testing.T, calls *[]string) *Provider {
@@ -26,7 +28,7 @@ func fakeGitHub(t *testing.T, calls *[]string) *Provider {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return New("ghcr", "", "tok").WithAPIURL(srv.URL)
+	return withAPI(New("ghcr", "", "tok"), srv.URL)
 }
 
 func TestGHCR(t *testing.T) {
@@ -65,4 +67,10 @@ func TestGHCR(t *testing.T) {
 	if users != 1 {
 		t.Errorf("%d appels à /user, attendu 1 (cache)", users)
 	}
+}
+
+// withAPI : p sur une autre API GitHub (serveur de test)
+func withAPI(p *Provider, apiURL string) *Provider {
+	p.api = forge.GitHub(apiURL, "tok")
+	return p
 }

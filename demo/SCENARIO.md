@@ -104,9 +104,11 @@ Tâche terminée : le lien **déployer hello-api →** ouvre la page **Déploiem
 projet saisi ; l'image et ses tags sont préremplis depuis le registry, l'environnement
 proposé est **staging** (production est grisée : « promotion seulement »). **Déployer** :
 la tâche tire l'image, démarre le conteneur `hello-api-staging`, puis attend qu'il tourne ;
-le service apparaît avec son URL (`/healthz` répond).
+le service apparaît avec son URL, http://hello-api-staging.localhost:8082 (`/healthz`
+répond) : Traefik l'expose par les labels que Symphony a posés, sans port publié — comme
+sur un hôte Docker de production, où l'URL serait `https://hello-api-staging.<domaine>`.
 
-Redéployer ensuite : la bascule garde le même port et attend que le nouveau conteneur soit
+Redéployer ensuite : la bascule garde la même URL et attend que le nouveau conteneur soit
 `healthy` (le `HEALTHCHECK` du Dockerfile de la stack) avant de supprimer l'ancien ;
 s'il ne le devient pas, l'ancien est relancé et la tâche montre la sortie du healthcheck.
 
@@ -157,9 +159,32 @@ le cluster :
 kubectl -n symphony-apps get externalsecret,secret payment-api-production-env
 ```
 
+**Les secrets, sans accès au coffre.** Dans le panneau de `payment-api` (en bob), la
+section **Secrets** liste `db` et sa clé `#password`, citée par `DB_PASSWORD` en staging
+et en production ; la valeur n'apparaît nulle part. Ajouter une clé (nom `stripe`, clé
+`api_key`, une valeur) : Symphony l'écrit dans Vault sous `apps/payment-api/stripe` et
+donne la référence à coller dans la fiche (`secret://vault/apps/payment-api/stripe#api_key`).
+Une variable de la fiche qui cite une clé absente est signalée avant le déploiement.
+
 Une fiche qui viserait `secret://vault/symphony/gitlab#token` (le jeton de Symphony) ou les
 secrets d'un autre projet ferait échouer le déploiement : un projet ne lit que
 `apps/<projet>/`.
+
+## 3 quinquies. La santé des services (1 min)
+
+Sous chaque environnement sur Kubernetes, le panneau d'un projet montre son trafic, son
+taux d'erreurs, sa latence p99 et la courbe des requêtes de la dernière heure, lus dans
+le Prometheus de k3s ; avec les SLO de sa fiche (`payment-api` : 99,99 % et 200 ms), la
+disponibilité sur 7 jours et le budget d'erreur restant. Quelques requêtes suffisent à
+le faire bouger :
+
+```bash
+for i in $(seq 200); do curl -s -o /dev/null http://payment-api-production.localhost:8081/; done
+```
+
+**Journaux** (pour l'équipe du projet) : les dernières lignes du service, envoyées à Loki
+par Alloy, filtrées sur les erreurs ou sur un texte. Symphony n'a installé ni configuré
+Prometheus ni Loki : il pose des labels et des annotations sur les pods, et les lit.
 
 ## 3 quater. Où tourne quoi, et revenir en arrière (1 min)
 

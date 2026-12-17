@@ -48,9 +48,10 @@
 </template>
 
 <script setup lang="ts">
+import { time } from '../lib/format'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { api, errorMessage } from '../api'
-import { awaitingApproval, decision, deployTarget, taskTitle } from '../lib/tasks'
+import { awaitingApproval, decision, deployTarget, taskDone, taskTitle } from '../lib/tasks'
 import { approvalFor, refreshApprovals } from '../stores/approvals'
 import { trackTask } from '../stores/tasks'
 import type { Task } from '../types'
@@ -63,7 +64,7 @@ const props = withDefaults(defineProps<{
 
 type StepState = 'done' | 'current' | 'waiting' | 'failed'
 const icons: Record<StepState, string> = { done: '✓', current: '◐', waiting: '○', failed: '✗' }
-const done = computed(() => props.task.status === 'SUCCESS' || props.task.status === 'FAILED')
+const done = computed(() => taskDone(props.task))
 
 const statusLabels: Record<string, string> = {
   PENDING: 'en file', RUNNING: 'en cours', SUCCESS: 'terminée', FAILED: 'échouée',
@@ -104,15 +105,8 @@ function stepState(i: number): StepState {
 
 // Liens utiles selon le type de tâche : repo, pipeline en cours, service déployé
 // Résultats des étapes utiles à l'affichage (le reste n'est pas lu)
-interface TaskResult {
-  repo?: { web_url?: string }
-  pipeline?: { web_url?: string }
-  pipelines_url?: string
-  deployment?: { url?: string }
-}
-
 const links = computed(() => {
-  const r = (props.task.result ?? {}) as TaskResult
+  const r = props.task.result ?? {}
   const out: { label: string; url: string }[] = []
   if (r.repo?.web_url) out.push({ label: 'Repo', url: r.repo.web_url })
   const pipeline = props.task.wait?.web_url || r.pipeline?.web_url || r.pipelines_url
@@ -127,7 +121,7 @@ let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => { timer = setInterval(() => { now.value = Date.now() }, 1000) })
 onUnmounted(() => clearInterval(timer))
 
-const when = computed(() => new Date(props.task.created_at).toLocaleTimeString('fr-FR'))
+const when = computed(() => time(props.task.created_at))
 const duration = computed(() => {
   const end = props.task.finished_at ? new Date(props.task.finished_at).getTime() : now.value
   const s = Math.max(0, Math.round((end - new Date(props.task.created_at).getTime()) / 1000))

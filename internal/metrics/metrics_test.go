@@ -1,7 +1,6 @@
 package metrics
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,8 +27,8 @@ func TestMiddlewareRoutePattern(t *testing.T) {
 }
 
 func TestObserveProviderCall(t *testing.T) {
-	ObserveProviderCall("scm", "gitlab-test", "ListFiles", time.Now(), nil)
-	ObserveProviderCall("scm", "gitlab-test", "ListFiles", time.Now(), errors.New("boom"))
+	ObserveProviderCall("scm", "gitlab-test", "ListFiles", time.Now(), false)
+	ObserveProviderCall("scm", "gitlab-test", "ListFiles", time.Now(), true)
 	for _, result := range []string{"ok", "error"} {
 		if got := testutil.ToFloat64(providerCalls.WithLabelValues("scm", "gitlab-test", "ListFiles", result)); got != 1 {
 			t.Errorf("%s = %v, attendu 1", result, got)

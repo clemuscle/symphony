@@ -1,35 +1,30 @@
 package gitlabregistry
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/clemuscle/symphony/internal/provider"
+	"github.com/clemuscle/symphony/internal/provider/forge"
 )
 
 // Provider : container registry intégré à GitLab. Les images d'un projet
 // sont publiées sous <registry_host>/<namespace>/<projet>.
 type Provider struct {
 	id           string
-	baseURL      string
 	registryHost string
 	token        string
-	client       *http.Client
+	api          *forge.Client
 }
 
 func New(id, baseURL, registryHost, token string) *Provider {
 	return &Provider{
 		id:           id,
-		baseURL:      strings.TrimRight(baseURL, "/"),
 		registryHost: strings.TrimRight(registryHost, "/"),
 		token:        token,
-		client:       &http.Client{Timeout: 15 * time.Second},
+		api:          forge.GitLab(baseURL, token),
 	}
 }
 
@@ -54,33 +49,16 @@ func (p *Provider) Auth() *provider.RegistryAuth {
 // Un projet sans image publiée renvoie une liste vide ; ErrNotFound si le
 // projet n'existe pas.
 func (p *Provider) ListTags(repoPath string) ([]string, error) {
-	req, err := http.NewRequest("GET",
-		fmt.Sprintf("%s/api/v4/projects/%s/registry/repositories?tags=true", p.baseURL, url.PathEscape(repoPath)), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("PRIVATE-TOKEN", p.token)
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, provider.ErrNotFound
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("listTags: status %d — %s", resp.StatusCode, string(data))
-	}
-
-	var repos []struct {
+	type registryRepo struct {
 		Path string `json:"path"`
 		Tags []struct {
 			Name string `json:"name"`
 		} `json:"tags"`
 	}
-	if err := json.Unmarshal(data, &repos); err != nil {
-		return nil, fmt.Errorf("listTags: %w", err)
+	repos, err := forge.List[registryRepo](p.api, "images de "+repoPath,
+		fmt.Sprintf("/projects/%s/registry/repositories?tags=true", url.PathEscape(repoPath)))
+	if err != nil {
+		return nil, err
 	}
 
 	tags := []string{}
@@ -100,25 +78,11 @@ func (p *Provider) ListTags(repoPath string) ([]string, error) {
 // (DeleteRepo attend la fin de cette purge)
 func (p *Provider) DeleteImages(repoPath string) error { return nil }
 
-// Check : l'utilisateur du jeton (GET /user), qui sert aussi aux pulls
+// Check : l'utilisateur du jeton, qui sert aussi aux pulls
 func (p *Provider) Check() (string, error) {
-	req, err := http.NewRequest("GET", p.baseURL+"/api/v4/user", nil)
+	user, err := p.api.User()
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("PRIVATE-TOKEN", p.token)
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("gitlab %s : %w", p.baseURL, err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err := provider.CheckStatus("gitlab "+p.baseURL, resp.StatusCode, data); err != nil {
-		return "", err
-	}
-	var u struct {
-		Username string `json:"username"`
-	}
-	json.Unmarshal(data, &u)
-	return fmt.Sprintf("connecté en tant que %s, images sur %s", u.Username, p.registryHost), nil
+	return fmt.Sprintf("connecté en tant que %s, images sur %s", user, p.registryHost), nil
 }

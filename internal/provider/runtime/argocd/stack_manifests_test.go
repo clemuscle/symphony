@@ -177,7 +177,7 @@ func TestDeployKustomize(t *testing.T) {
 		t.Fatal(err)
 	}
 	k2, _ := parseKustomization(scm.files[dir+"kustomization.yaml"])
-	if k2.Replicas[0].Count != 0 || k2.NamePrefix != k.NamePrefix || len(k2.Patches) != 1 || len(k2.ConfigMapGenerator) != 1 || len(k2.Labels) != 1 {
+	if k2.Replicas[0].Count != 0 || k2.NamePrefix != k.NamePrefix || len(k2.Patches) != 1 || len(k2.ConfigMapGenerator) != 1 || len(k2.Labels) != 2 {
 		t.Errorf("après Stop : %+v", k2)
 	}
 	if _, err := p.Deploy(stackRequest("kustomize", map[string]string{"deployment.yaml": "x"})); err == nil {

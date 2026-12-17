@@ -2,6 +2,7 @@ package docker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,19 +26,51 @@ type Provider struct {
 	client     *http.Client
 	pullClient *http.Client // pull : peut durer bien plus que 30 s
 
-	// HealthTimeout : attente maximale de l'état healthy d'une image qui a un
-	// HEALTHCHECK, à la bascule
-	HealthTimeout time.Duration
+	healthTimeout time.Duration // Options.HealthTimeout
+
+	publicHost string   // hôte des URL des services publiés par port
+	traefik    *Traefik // nil : services publiés sur un port de l'hôte
 }
+
+// urlLabel : l'adresse du service, posée à la création (Traefik)
+const urlLabel = "symphony.url"
 
 // New : endpoint est le chemin du socket unix du daemon (/var/run/docker.sock,
 // ou unix:///…), ou tcp://<hôte:port>, par exemple un proxy de socket qui
 // n'ouvre que l'API utile au runtime
 func New(id, endpoint string) *Provider {
+	p, _ := NewWithOptions(id, endpoint, Options{}) // sans options, rien à refuser
+	return p
+}
+
+// NewWithOptions : New, pour un hôte de production (TLS, hôte public,
+// Traefik)
+func NewWithOptions(id, endpoint string, o Options) (*Provider, error) {
+	tlsCfg, err := tlsConfig(o)
+	if err != nil {
+		return nil, err
+	}
+	if o.Traefik != nil {
+		if err := o.Traefik.check(); err != nil {
+			return nil, err
+		}
+	}
+	publicHost := strings.ToLower(o.PublicHost)
+	if publicHost == "" {
+		publicHost = "localhost"
+	} else if !hostRe.MatchString(publicHost) {
+		return nil, fmt.Errorf("public_host %q invalide (nom d'hôte ou adresse IP)", o.PublicHost)
+	}
 	base := "http://localhost"
 	transport := &http.Transport{}
 	if addr, ok := strings.CutPrefix(endpoint, "tcp://"); ok {
 		base = "http://" + addr
+		if tlsCfg != nil {
+			base = "https://" + addr
+			transport.TLSClientConfig = tlsCfg
+		}
+	} else if tlsCfg != nil {
+		return nil, errors.New("TLS : socket tcp://<hôte>:2376 attendu")
 	} else {
 		socket := strings.TrimPrefix(endpoint, "unix://")
 		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -50,8 +83,22 @@ func New(id, endpoint string) *Provider {
 		client:     &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		pullClient: &http.Client{Timeout: 10 * time.Minute, Transport: transport},
 
-		HealthTimeout: 2 * time.Minute,
+		healthTimeout: cmp.Or(o.HealthTimeout, 2*time.Minute),
+		publicHost:    publicHost,
+		traefik:       o.Traefik,
+	}, nil
+}
+
+// serviceURL : l'adresse d'un conteneur, celle posée à sa création (Traefik),
+// sinon son port publié sur l'hôte public
+func (p *Provider) serviceURL(labels map[string]string, port int) string {
+	if u := labels[urlLabel]; u != "" {
+		return u
 	}
+	if port != 0 {
+		return fmt.Sprintf("http://%s:%d", p.publicHost, port)
+	}
+	return ""
 }
 
 func (p *Provider) ID() string { return p.id }
@@ -59,12 +106,16 @@ func (p *Provider) ID() string { return p.id }
 // SecretRefs : non, Symphony résout les secrets et les passe dans EnvVars (le
 // conteneur les reçoit dans son environnement, comme toute variable)
 func (p *Provider) SecretRefs() bool { return false }
+func (p *Provider) Kubernetes() bool { return false }
 func (p *Provider) Type() string     { return "docker" }
 
 func (p *Provider) docker(method, path string, body any) ([]byte, int, error) {
 	var buf io.Reader
 	if body != nil {
-		b, _ := json.Marshal(body)
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, 0, fmt.Errorf("docker %s %s : corps : %w", method, path, err)
+		}
 		buf = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, p.base+"/v1.43"+path, buf)
@@ -77,7 +128,10 @@ func (p *Provider) docker(method, path string, body any) ([]byte, int, error) {
 		return nil, 0, fmt.Errorf("docker socket: %w", err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("docker %s %s : lecture : %w", method, path, err)
+	}
 	return data, resp.StatusCode, nil
 }
 
@@ -91,7 +145,10 @@ func (p *Provider) pull(repo, tag string, auth *provider.RegistryAuth) error {
 		return err
 	}
 	if auth != nil {
-		b, _ := json.Marshal(auth)
+		b, err := json.Marshal(auth)
+		if err != nil {
+			return fmt.Errorf("docker pull : identifiants : %w", err)
+		}
 		req.Header.Set("X-Registry-Auth", base64.URLEncoding.EncodeToString(b))
 	}
 	resp, err := p.pullClient.Do(req)
@@ -100,7 +157,7 @@ func (p *Provider) pull(repo, tag string, auth *provider.RegistryAuth) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		data, _ := io.ReadAll(resp.Body)
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)) // message d'erreur seulement : le statut suffit sinon
 		var e struct {
 			Message string `json:"message"`
 		}
@@ -130,7 +187,7 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		return nil, fmt.Errorf("l'infra de cette stack (manifests d'opérateurs) demande un runtime Kubernetes (argocd), pas docker")
 	}
 	repo, tag := provider.SplitImage(req.Image, req.Tag)
-	image := repo + ":" + tag
+	image := provider.ImageRef(repo, tag)
 
 	// Pull avant de toucher au container en place : si l'image est
 	// inaccessible, l'ancien déploiement continue de tourner. Une image
@@ -144,7 +201,7 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 
 	containerPort := req.Port
 	if containerPort == 0 {
-		containerPort = 8080
+		containerPort = provider.DefaultPort
 	}
 	portKey := fmt.Sprintf("%d/tcp", containerPort)
 
@@ -155,7 +212,9 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		return nil, err
 	}
 	hostPort := ""
-	if req.HostPort != 0 {
+	if p.traefik != nil {
+		// Derrière Traefik : pas de port publié
+	} else if req.HostPort != 0 {
 		hostPort = strconv.Itoa(req.HostPort)
 	} else if old != nil {
 		if port := old.hostPort(); port != 0 {
@@ -181,23 +240,35 @@ func (p *Provider) Deploy(req provider.DeployRequest) (*provider.Deployment, err
 		restartPolicy = "unless-stopped"
 	}
 
+	labels := map[string]string{
+		provider.DockerManagedLabel: "true",
+		provider.DockerProjectLabel: orName(req.Project, req.Name),
+		provider.DockerEnvLabel:     req.Environment,
+	}
+	hostConfig := map[string]any{
+		"RestartPolicy": map[string]string{"Name": restartPolicy},
+	}
+	if p.traefik != nil {
+		for k, v := range p.traefik.labels(req.Name, containerPort) {
+			labels[k] = v
+		}
+		labels[urlLabel] = p.traefik.url(req.Name)
+		if p.traefik.Network != "" {
+			hostConfig["NetworkMode"] = p.traefik.Network
+		}
+	} else {
+		hostConfig["PortBindings"] = map[string]any{
+			portKey: []map[string]string{{"HostPort": hostPort}},
+		}
+	}
 	payload := map[string]any{
 		"Image": image,
 		"Env":   env,
 		"ExposedPorts": map[string]any{
 			portKey: map[string]any{},
 		},
-		"HostConfig": map[string]any{
-			"PortBindings": map[string]any{
-				portKey: []map[string]string{{"HostPort": hostPort}},
-			},
-			"RestartPolicy": map[string]string{"Name": restartPolicy},
-		},
-		"Labels": map[string]string{
-			"symphony":             "true",
-			"symphony.project":     orName(req.Project, req.Name),
-			"symphony.environment": req.Environment,
-		},
+		"HostConfig": hostConfig,
+		"Labels":     labels,
 	}
 
 	data, status, err := p.docker("POST",
@@ -258,7 +329,7 @@ var (
 )
 
 // startAndWatch démarre le container et attend qu'il soit prêt : état
-// healthy si son image a un HEALTHCHECK (dans la limite de HealthTimeout),
+// healthy si son image a un HEALTHCHECK (dans la limite de Options.HealthTimeout),
 // sinon toujours en marche après startupGrace. En cas d'échec, l'erreur
 // contient la fin de ses logs (et du healthcheck).
 func (p *Provider) startAndWatch(id string) error {
@@ -296,8 +367,8 @@ func (p *Provider) startAndWatch(id string) error {
 		case "unhealthy":
 			return p.notReady(id, "healthcheck en échec", h.lastOutput())
 		}
-		if elapsed >= p.HealthTimeout {
-			return p.notReady(id, fmt.Sprintf("toujours %s après %s (health_timeout)", h.Status, p.HealthTimeout), h.lastOutput())
+		if elapsed >= p.healthTimeout {
+			return p.notReady(id, fmt.Sprintf("toujours %s après %s (health_timeout)", h.Status, p.healthTimeout), h.lastOutput())
 		}
 	}
 }
@@ -426,6 +497,20 @@ func (p *Provider) Restart(deploymentID string) error {
 	return nil
 }
 
+// containerStatus : état Docker d'un conteneur → statut commun aux runtimes
+func containerStatus(state string) string {
+	switch state {
+	case "running":
+		return provider.DeploymentRunning
+	case "created", "restarting":
+		return provider.DeploymentDeploying
+	case "paused", "exited":
+		return provider.DeploymentStopped
+	default: // dead, removing
+		return provider.DeploymentError
+	}
+}
+
 func (p *Provider) Status(deploymentID string) (*provider.Deployment, error) {
 	info, err := p.inspect(deploymentID)
 	if err != nil {
@@ -437,23 +522,25 @@ func (p *Provider) Status(deploymentID string) (*provider.Deployment, error) {
 		Name: name,
 		// Projet et environnement : labels posés à la création (le conteneur
 		// peut garder son nom provisoire <nom>-next si le renommage a échoué)
-		Project:     orName(info.Config.Labels["symphony.project"], name),
-		Environment: info.Config.Labels["symphony.environment"],
+		Project:     orName(info.Config.Labels[provider.DockerProjectLabel], name),
+		Environment: info.Config.Labels[provider.DockerEnvLabel],
 		Image:       info.Config.Image,
-		Status:      info.State.Status,
+		Status:      containerStatus(info.State.Status),
 		Port:        info.hostPort(),
 		CreatedAt:   info.Created,
 	}
-	if d.Port != 0 {
-		d.URL = fmt.Sprintf("http://localhost:%d", d.Port)
-	}
+	d.URL = p.serviceURL(info.Config.Labels, d.Port)
 	return d, nil
 }
 
 func (p *Provider) List() ([]provider.Deployment, error) {
-	data, _, err := p.docker("GET", "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22symphony%3Dtrue%22%5D%7D", nil)
+	filters := url.QueryEscape(fmt.Sprintf(`{"label":["%s=true"]}`, provider.DockerManagedLabel))
+	data, status, err := p.docker("GET", "/containers/json?all=true&filters="+filters, nil)
 	if err != nil {
 		return nil, err
+	}
+	if status != 200 {
+		return nil, fmt.Errorf("docker ps: status %d — %s", status, strings.TrimSpace(string(data)))
 	}
 
 	var containers []struct {
@@ -479,21 +566,20 @@ func (p *Provider) List() ([]provider.Deployment, error) {
 			name = strings.TrimPrefix(c.Names[0], "/")
 		}
 		port := 0
-		depURL := ""
 		for _, po := range c.Ports {
 			if po.PublicPort > 0 && po.Type == "tcp" {
 				port = po.PublicPort
-				depURL = fmt.Sprintf("http://localhost:%d", port)
 				break
 			}
 		}
+		depURL := p.serviceURL(c.Labels, port)
 		deployments = append(deployments, provider.Deployment{
 			ID:          c.ID[:12],
 			Name:        name,
-			Project:     orName(c.Labels["symphony.project"], name),
-			Environment: c.Labels["symphony.environment"],
+			Project:     orName(c.Labels[provider.DockerProjectLabel], name),
+			Environment: c.Labels[provider.DockerEnvLabel],
 			Image:       c.Image,
-			Status:      c.State,
+			Status:      containerStatus(c.State),
 			URL:         depURL,
 			Port:        port,
 			CreatedAt:   time.Unix(c.Created, 0),
@@ -522,7 +608,7 @@ func (p *Provider) Logs(deploymentID string, lines int) (string, error) {
 // toutes les images locales de leur repo, quel que soit le tag. Une image
 // encore utilisée par un autre container est gardée.
 func (p *Provider) Remove(name string) error {
-	filters := url.QueryEscape(fmt.Sprintf(`{"label":["symphony.project=%s"]}`, name))
+	filters := url.QueryEscape(fmt.Sprintf(`{"label":["%s=%s"]}`, provider.DockerProjectLabel, name))
 	data, status, err := p.docker("GET", "/containers/json?all=true&filters="+filters, nil)
 	if err != nil {
 		return err

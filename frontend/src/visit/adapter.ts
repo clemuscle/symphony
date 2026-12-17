@@ -36,8 +36,9 @@ export function visitResponse(url: string, params?: Record<string, unknown>): { 
     }
     return { status: 200, body }
   }
-  // Fixtures capturées avant la v0.15
-  if (path === '/releases' || path === '/approvals') return { status: 200, body: [] }
+  // Pas de métriques ni de journaux capturés ; secrets en self-service désactivés
+  if (/^\/projects\/[^/]+\/(health|logs)$/.test(path)) return { status: 200, body: [] }
+  if (/^\/projects\/[^/]+\/secrets$/.test(path)) return { status: 200, body: { provider: '', prefix: '', secrets: [] } }
   const image = path.match(/^\/projects\/([^/]+)\/image$/)
   if (image) {
     const images = (data['images'] ?? {}) as Record<string, unknown>

@@ -25,7 +25,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestPrevious(t *testing.T) {
-	h := NewHolder([]Environment{{Name: "dev"}, {Name: "staging"}, {Name: "production", Protected: true}})
+	h := List([]Environment{{Name: "dev"}, {Name: "staging"}, {Name: "production", Protected: true}})
 	if p, ok := h.Previous("production"); !ok || p.Name != "staging" {
 		t.Errorf("précédent de production : %v %v", p, ok)
 	}
@@ -34,8 +34,5 @@ func TestPrevious(t *testing.T) {
 	}
 	if _, _, ok := h.Find("absent"); ok {
 		t.Error("environnement absent trouvé")
-	}
-	if len(NewHolder(nil).List()) != 0 {
-		t.Error("liste vide attendue")
 	}
 }

@@ -33,7 +33,7 @@
         </div>
         <div class="field">
           <label>Port de l'appli</label>
-          <input v-model.number="form.port" type="number" placeholder="8080" />
+          <input v-model.number="form.port" type="number" :placeholder="String(DEFAULT_PORT)" />
         </div>
         <div class="field">
           <label>Port hôte (docker)</label>
@@ -77,10 +77,10 @@
             {{ d.project || d.name || d.id }}
             <span class="env-badge" v-if="d.environment">{{ d.environment }}</span>
           </span>
-          <span :class="['status', d.status]">{{ d.status }}</span>
+          <span :class="['status-badge', dotLevel(d.status)]">{{ d.status }}</span>
         </div>
         <div class="deploy-runtime">
-          <span class="runtime"><AppIcon :name="d.sync ? 'kubernetes' : runtimeKind(d.provider)" :size="13" /> {{ d.provider }}</span>
+          <span class="runtime"><AppIcon :name="runtimeKindOf(d.provider)" :size="13" /> {{ d.provider }}</span>
           <!-- Runtime GitOps : synchronisation avec Git et santé vues par Argo CD -->
           <span v-if="d.sync" :class="['gitops', d.sync]" title="Synchronisation avec Git (Argo CD)">{{ d.sync }}</span>
           <span v-if="d.health" :class="['gitops', d.health]" title="Santé (Argo CD)">{{ d.health }}</span>
@@ -102,12 +102,15 @@
 </template>
 
 <script setup lang="ts">
+import { DEFAULT_PORT } from '../lib/projects'
+import { mutableTag } from '../lib/releases'
+import { dotLevel } from '../lib/status'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, errorMessage } from '../api'
 import AppIcon from '../components/AppIcon.vue'
 import TaskProgress from '../components/TaskProgress.vue'
-import { runtimeKind } from '../lib/icons'
+import { providers, runtimeKindOf } from '../stores/providers'
 import { can, canApprove, canOperate } from '../stores/session'
 import { taskStore, trackTask } from '../stores/tasks'
 import type { Deployment, Environment, Project } from '../types'
@@ -121,9 +124,9 @@ const deployError = ref<string | null>(null)
 
 const form = ref({
   project_name: '', environment: '', image: '', tag: 'latest',
-  port: 8080 as number | '', host_port: null as number | '' | null, runtime_provider: '',
+  port: DEFAULT_PORT as number | '', host_port: null as number | '' | null, runtime_provider: '',
 })
-const runtimes = ref<string[]>([])
+const runtimes = computed(() => (providers.byKind.runtime ?? []).map(p => p.id))
 
 const projects = ref<Project[]>([])
 // Équipe du projet d'un déploiement (le déploiement porte le nom du projet)
@@ -156,7 +159,6 @@ onMounted(() => {
     projects.value = data || []
     if (typeof route.query.project === 'string') form.value.project_name = route.query.project
   }).catch(() => {})
-  api.getProviders().then(({ data }) => { runtimes.value = data.runtime || [] }).catch(() => {})
 })
 
 // Tant qu'un déploiement est en cours (Argo CD synchronise, pods qui
@@ -183,7 +185,7 @@ watch(() => form.value.project_name, async (name) => {
     tags.value = data.tags
     // Par défaut, le dernier tag immuable (sha) : latest bouge, et une version
     // en latest ne peut pas être promue
-    const pinned = data.tags.find(t => t !== 'latest')
+    const pinned = data.tags.find(t => !mutableTag(t))
     if (pinned && (form.value.tag === 'latest' || !data.tags.includes(form.value.tag))) form.value.tag = pinned
     else if (data.tags.length && !data.tags.includes(form.value.tag)) form.value.tag = data.tags[0]
     if (data.port) form.value.port = data.port
@@ -232,21 +234,11 @@ async function restart(d: Deployment) {
 
 <style scoped>
 .env-badge { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 20px; background: #ebf4ff; color: #4c51bf; margin-left: 6px; }
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
-h2 { font-size: 22px; font-weight: 700; }
-.subtitle { color: #888; font-size: 13px; margin-top: 4px; }
 .btn-refresh { padding: 8px 16px; background: white; border: 1px solid #ddd; border-radius: 8px; cursor: pointer; font-size: 14px; }
-.state { color: #888; padding: 60px; text-align: center; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .deploy-card { background: white; border: 1px solid #e2e2e2; border-radius: 12px; padding: 18px; }
 .deploy-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .deploy-name { font-weight: 600; font-size: 15px; }
-.status { font-size: 12px; padding: 3px 10px; border-radius: 20px; font-weight: 500; }
-.status.running { background: #f0fff4; color: #276749; }
-.status.exited { background: #f4f4f4; color: #888; }
-.status.paused, .status.deploying { background: #fffbeb; color: #92400e; }
-.status.stopped { background: #f4f4f4; color: #888; }
-.status.error { background: #fff5f5; color: #c53030; }
 .deploy-runtime { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .runtime, .gitops { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: #f4f4f8; color: #555; }
 .gitops.Synced, .gitops.Healthy { background: #f0fff4; color: #276749; }
@@ -259,7 +251,6 @@ h2 { font-size: 22px; font-weight: 700; }
 .btn-stop:hover { background: #fed7d7; }
 .btn-restart { padding: 6px 14px; background: white; color: #555; border: 1px solid #ddd; border-radius: 6px; cursor: pointer; font-size: 13px; margin-left: 6px; }
 .btn-restart:hover { background: #f4f4f8; }
-.empty { color: #888; text-align: center; padding: 60px; grid-column: 1/-1; }
 .empty-icon { color: #bbb; margin-bottom: 12px; }
 .empty-sub { font-size: 13px; margin-top: 6px; }
 .form-card { background: white; border: 1px solid #e2e2e2; border-radius: 14px; padding: 24px; margin-bottom: 24px; }
@@ -271,8 +262,6 @@ h2 { font-size: 22px; font-weight: 700; }
 .field select { background: white; }
 .hint { font-size: 12px; color: #888; }
 .field input:focus { outline: none; border-color: #667eea; }
-.btn-primary { padding: 9px 20px; background: #667eea; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; }
-.btn-primary:disabled { opacity: .5; cursor: not-allowed; }
 .task-wrap { margin-top: 16px; }
 .result-card { padding: 14px 16px; border-radius: 10px; margin-top: 16px; font-size: 14px; }
 .result-card.ok { background: #f0fff4; border: 1px solid #9ae6b4; }

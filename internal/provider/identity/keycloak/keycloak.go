@@ -153,7 +153,10 @@ func (p *Provider) adminToken() (string, error) {
 		return "", fmt.Errorf("keycloak: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", fmt.Errorf("keycloak : jeton du client %s : lecture : %w", p.cfg.DirectoryClientID, err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("keycloak: jeton du client %s : status %d — %s", p.cfg.DirectoryClientID, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -181,7 +184,10 @@ func (p *Provider) get(token, path string, v any) error {
 		return fmt.Errorf("keycloak: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return fmt.Errorf("keycloak : GET %s : lecture : %w", path, err)
+	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		p.token = "" // jeton révoqué : nouvelle demande au prochain appel
 	}

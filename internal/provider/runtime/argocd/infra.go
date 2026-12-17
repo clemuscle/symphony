@@ -71,16 +71,12 @@ func infraFiles(name string, in *provider.Infra, prefix bool) (map[string]string
 	if len(resources) == 0 {
 		return nil, fmt.Errorf("infra de la stack : aucun manifest YAML")
 	}
-	k := kustomization{
-		APIVersion:        "kustomize.config.k8s.io/v1beta1",
-		Kind:              "Kustomization",
-		Resources:         resources,
-		CommonAnnotations: map[string]string{pruneOff: "Prune=false"},
-		Labels: []kustomizeLabels{{
-			Pairs: map[string]string{"app.kubernetes.io/instance": name, "app.kubernetes.io/managed-by": "symphony",
-				"app.kubernetes.io/component": "infra"},
-		}},
-	}
+	k := newKustomization(resources)
+	k.CommonAnnotations = map[string]string{pruneOff: "Prune=false"}
+	k.Labels = []kustomizeLabels{{
+		Pairs: map[string]string{"app.kubernetes.io/instance": name, managedLabel: managedValue,
+			"app.kubernetes.io/component": "infra"},
+	}}
 	if prefix {
 		k.NamePrefix = name + "-"
 	}

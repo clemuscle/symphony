@@ -92,18 +92,13 @@ watch(() => activeTasks.value.map(t => `${t.id}:${t.step}`).join(), load)
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; gap: 16px; }
-h2 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
-.subtitle { color: #888; font-size: 13px; }
 .subtitle code, .small code { font-size: 12px; background: #f4f4f4; padding: 1px 5px; border-radius: 4px; }
-.btn-primary { padding: 9px 20px; background: #667eea; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; text-decoration: none; white-space: nowrap; }
 .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
 .search { flex: 1; min-width: 200px; padding: 9px 14px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; background: white; }
 .filter { padding: 9px 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; background: white; cursor: pointer; }
-.state { text-align: center; padding: 60px; color: #888; }
 .state a { color: #667eea; text-decoration: none; font-weight: 500; margin-left: 6px; }
-.empty { color: #888; text-align: center; padding: 40px; grid-column: 1/-1; font-size: 14px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .slide-enter-active, .slide-leave-active { transition: transform .2s ease, opacity .2s; }
 .slide-enter-from, .slide-leave-to { transform: translateX(20px); opacity: 0; }
+.page-header { margin-bottom: 18px; }
 </style>

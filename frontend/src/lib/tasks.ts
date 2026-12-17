@@ -10,9 +10,9 @@ const kindLabels: Record<string, string> = {
 
 // Cible d'un déploiement (résultat « target » posé par le serveur dès la
 // première étape) et décision d'un lead (résultat « approval »)
-export const deployTarget = (task: Pick<Task, 'result'>): DeployTarget => (task.result?.target ?? {}) as DeployTarget
+export const deployTarget = (task: Pick<Task, 'result'>): DeployTarget => task.result?.target ?? {}
 export const decision = (task: Pick<Task, 'result'>): Decision | undefined =>
-  task.result?.approval as Decision | undefined
+  task.result?.approval
 
 // Libellé d'une tâche ; un déploiement dit son environnement, une promotion
 // d'où elle part, un retour arrière qu'il en est un
@@ -29,4 +29,8 @@ export function taskTitle(task: Pick<Task, 'kind' | 'result'>): string {
 
 // La tâche attend l'accord d'un lead
 export const awaitingApproval = (task: Pick<Task, 'status' | 'wait'>): boolean =>
-  !!task.wait?.approval && (task.status === 'PENDING' || task.status === 'RUNNING')
+  !!task.wait?.approval && taskActive(task)
+
+// taskActive, taskDone : la tâche est en cours, ou finie (réussie ou non)
+export const taskActive = (t: Pick<Task, 'status'>): boolean => t.status === 'PENDING' || t.status === 'RUNNING'
+export const taskDone = (t: Pick<Task, 'status'>): boolean => !taskActive(t)

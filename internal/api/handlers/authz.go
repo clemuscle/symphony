@@ -35,3 +35,28 @@ func authorizeProject(w http.ResponseWriter, r *http.Request, db *database.DB, n
 	}
 	return nil, false
 }
+
+// knownProject : authorizeProject, pour une action qui demande un projet
+// enregistré (404 sinon, admins compris)
+func knownProject(w http.ResponseWriter, r *http.Request, db *database.DB, name string) (*database.Project, bool) {
+	p, ok := authorizeProject(w, r, db, name)
+	if ok && p == nil {
+		respondError(w, http.StatusNotFound, "projet introuvable : "+name)
+		return nil, false
+	}
+	return p, ok
+}
+
+// getProject : le projet name ; 404 s'il n'existe pas
+func getProject(w http.ResponseWriter, r *http.Request, db *database.DB, name string) (*database.Project, bool) {
+	p, err := db.GetProjectByName(name)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		respondError(w, http.StatusNotFound, "projet introuvable : "+name)
+		return nil, false
+	case err != nil:
+		internalError(w, r, err)
+		return nil, false
+	}
+	return p, true
+}

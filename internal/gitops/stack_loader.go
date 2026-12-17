@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,7 +33,6 @@ type StackSource struct {
 type StackLoader struct {
 	providers *provider.Registry
 	official  fs.FS // catalogue officiel : <nom>/stack.yaml
-	interval  time.Duration
 
 	reloadMu sync.Mutex // un rechargement à la fois, sinon un ancien pourrait écraser un récent
 
@@ -95,7 +95,6 @@ func NewStackLoader(providers *provider.Registry, official fs.FS, src StackSourc
 		providers: providers,
 		official:  official,
 		source:    normalizeSource(src),
-		interval:  15 * time.Second,
 	}
 }
 
@@ -118,9 +117,9 @@ func (l *StackLoader) Start() {
 	src := l.source
 	l.mu.RUnlock()
 	slog.Info("stacks : chargement", "repo", src.Repo, "branch", src.Branch, "path", src.Path,
-		"official", src.Official, "interval", l.interval)
+		"official", src.Official, "interval", ReloadInterval)
 	l.Reload()
-	ticker := time.NewTicker(l.interval)
+	ticker := time.NewTicker(ReloadInterval)
 	for range ticker.C {
 		l.Reload()
 	}
@@ -187,7 +186,7 @@ func (l *StackLoader) Reload() {
 	metrics.Reload("stacks", "ok")
 	metrics.Stacks.Set(float64(len(loaded)))
 
-	// Rechargé toutes les 15 s : on ne journalise que ce qui change
+	// Rechargé à chaque ReloadInterval : on ne journalise que ce qui change
 	if changed {
 		for _, line := range lines {
 			slog.Warn("stack refusée", "detail", line)
@@ -264,15 +263,12 @@ func (l *StackLoader) loadOfficial(names []string) ([]Stack, []RefusedStack) {
 	if len(names) == 0 || l.official == nil {
 		return nil, nil
 	}
-	exists := map[string]bool{}
-	fs.WalkDir(l.official, ".", func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			exists[p] = true
-		}
-		return nil
-	})
+	exists, err := FilesOf(l.official)
+	if err != nil {
+		return nil, []RefusedStack{{File: "officiel", Error: err.Error()}}
+	}
 	available := stackDirs(exists, ".")
-	if contains(names, "*") {
+	if slices.Contains(names, "*") {
 		names = available
 	}
 	var (
@@ -281,7 +277,7 @@ func (l *StackLoader) loadOfficial(names []string) ([]Stack, []RefusedStack) {
 	)
 	for _, name := range names {
 		file := "officiel:" + name
-		if !contains(available, name) {
+		if !slices.Contains(available, name) {
 			refused = append(refused, RefusedStack{File: file, Error: "stack officielle inconnue (" + strings.Join(available, ", ") + ")"})
 			continue
 		}
@@ -303,14 +299,23 @@ func (l *StackLoader) loadOfficial(names []string) ([]Stack, []RefusedStack) {
 
 // OfficialNames : les stacks du catalogue officiel official
 func OfficialNames(official fs.FS) []string {
+	exists, _ := FilesOf(official) // embarqué : lisible
+	return stackDirs(exists, ".")
+}
+
+// FilesOf : les fichiers de fsys
+func FilesOf(fsys fs.FS) (map[string]bool, error) {
 	exists := map[string]bool{}
-	fs.WalkDir(official, ".", func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
 			exists[p] = true
 		}
 		return nil
 	})
-	return stackDirs(exists, ".")
+	return exists, err
 }
 
 // dirOrDot : path.Dir d'un dossier de premier niveau vaut "." quand les

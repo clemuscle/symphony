@@ -116,6 +116,32 @@ jobs:
         if: failure()
         run: kubectl get all,clusters.postgresql.cnpg.io,pvc -A; kubectl -n cnpg-system logs deploy/cnpg-cloudnative-pg || true
 
+  docker-tls:
+    name: Runtime Docker distant (TLS mutuel, docker:dind)
+    needs: [go]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Démon Docker en --tlsverify
+        run: |
+          docker run -d --name dind --privileged -e DOCKER_TLS_CERTDIR=/certs -p 22376:2376 docker:28-dind
+          for i in $(seq 60); do
+            docker logs dind 2>&1 | grep -q "API listen on \[::\]:2376" && break
+            sleep 2
+          done
+          docker cp dind:/certs/client ./certs
+      - name: Déploiement et suppression par l'API distante, certificat client exigé
+        run: go test -run TestRemoteDockerTLS -v ./internal/provider/runtime/docker/
+        env:
+          SYMPHONY_TEST_DOCKER_TLS: tcp://127.0.0.1:22376
+          SYMPHONY_TEST_DOCKER_CERTS: ${{ github.workspace }}/certs # go test tourne dans le dossier du paquet
+      - name: État en cas d'échec
+        if: failure()
+        run: docker logs dind | tail -50
+
   image:
     name: Image Docker
     needs: [go, front]

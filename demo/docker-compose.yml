@@ -8,7 +8,7 @@
 # cohabiter avec une autre GitLab :
 #   GITLAB_PORT (8929), REGISTRY_PORT (5050), GITLAB_SSH_PORT (2224), SYMPHONY_PORT (8080),
 #   KEYCLOAK_PORT (8180), VAULT_PORT (8200), K8S_HTTP_PORT (8081), ARGOCD_PORT (8088),
-#   K8S_API_PORT (6443)
+#   K8S_API_PORT (6443), DOCKER_HTTP_PORT (8082)
 #
 # GitLab est vu sous deux noms : http://gitlab:<port> depuis les conteneurs
 # (Symphony, runner), http://localhost:<port> depuis la machine (navigateur,
@@ -163,6 +163,8 @@ services:
       SYMPHONY_PORT: ${SYMPHONY_PORT:-8080}
       # Runtime argocd : port public de l'Ingress
       K8S_HTTP_PORT: ${K8S_HTTP_PORT:-8081}
+      # Runtime docker-local : port public de Traefik
+      DOCKER_HTTP_PORT: ${DOCKER_HTTP_PORT:-8082}
     ports:
       - "${SYMPHONY_PORT:-8080}:8080"
     volumes:
@@ -184,6 +186,31 @@ services:
       ALLOW_START: 1
       ALLOW_STOP: 1
       ALLOW_RESTARTS: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  # Runtime docker-local : les services sont exposés par Traefik, qui lit leurs
+  # labels (posés par Symphony) : http://<service>-<env>.localhost:<DOCKER_HTTP_PORT>.
+  # Il lit Docker par son propre proxy, en lecture seule.
+  traefik:
+    image: traefik:v3.7.13
+    profiles: ["symphony"]
+    command:
+      - --providers.docker.endpoint=tcp://traefik-proxy:2375
+      - --providers.docker.exposedByDefault=false
+      - --providers.docker.network=symphony-demo_default
+      - --entrypoints.web.address=:80
+    ports:
+      - "${DOCKER_HTTP_PORT:-8082}:80"
+    depends_on:
+      traefik-proxy:
+        condition: service_started
+
+  traefik-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    profiles: ["symphony"]
+    environment:
+      CONTAINERS: 1 # lecture des conteneurs et de leurs labels ; EVENTS par défaut
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 

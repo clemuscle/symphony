@@ -8,9 +8,19 @@ import (
 )
 
 func TestMetrics(t *testing.T) {
+	h := newHandler()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/healthz", nil))
 	w := httptest.NewRecorder()
-	newMux().ServeHTTP(w, httptest.NewRequest("GET", "{{params.metrics_path}}", nil))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "http_requests_total") {
-		t.Errorf("expected metrics, got %d %q", w.Code, w.Body.String())
+	h.ServeHTTP(w, httptest.NewRequest("GET", "{{params.metrics_path}}", nil))
+	body := w.Body.String()
+	for _, want := range []string{
+		`http_requests_total{method="GET",code="200"} 1`, // /healthz non compté
+		`http_request_duration_seconds_bucket{le="+Inf"} 1`,
+		"http_request_duration_seconds_count 1",
+	} {
+		if w.Code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("expected %q in metrics, got %d %q", want, w.Code, body)
+		}
 	}
 }

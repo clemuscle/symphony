@@ -40,7 +40,10 @@
       </div>
     </header>
     <main class="main">
-      <div class="no-role" v-if="session.loaded && !session.user?.role">
+      <div class="no-role" v-if="session.error">
+        Symphony ne répond pas ({{ session.error }}) : réessayer dans un instant.
+      </div>
+      <div class="no-role" v-else-if="session.loaded && !session.user?.role">
         Connecté·e, mais sans rôle Symphony : demander l'accès à l'équipe plateforme.
       </div>
       <RouterView v-else-if="session.loaded" />
@@ -54,6 +57,7 @@ import { visitMode } from './api'
 import { session, loadSession, can } from './stores/session'
 import { connectTasks, activeTasks } from './stores/tasks'
 import { toApprove, watchApprovals } from './stores/approvals'
+import { loadProviders } from './stores/providers'
 import AppIcon from './components/AppIcon.vue'
 
 // Le flux des tâches s'ouvre une fois la session connue (et un rôle attribué)
@@ -62,21 +66,20 @@ onMounted(async () => {
   if (session.user?.role) {
     connectTasks()
     watchApprovals()
+    loadProviders()
   }
 })
 </script>
 
 <style>
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f0f2f5; color: #1a1a1a; }
 .layout { display: flex; flex-direction: column; min-height: 100vh; }
 .visit-banner { background: #fffbeb; color: #92400e; font-size: 13px; padding: 8px 24px; text-align: center; border-bottom: 1px solid #fde68a; }
 .visit-banner a { color: #92400e; font-weight: 600; }
-.header { background: #1a1a2e; color: white; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; height: 56px; position: sticky; top: 0; z-index: 100; }
+.header { background: #1a1a2e; color: white; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; height: var(--header-h); position: sticky; top: 0; z-index: 100; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .logo { display: inline-flex; color: #a5b4fc; }
 .name { font-weight: 700; font-size: 18px; }
-.subtitle { color: #666; font-size: 13px; }
+.brand .subtitle { color: #666; font-size: 13px; }
 .nav { display: flex; gap: 4px; }
 .nav-link { display: inline-flex; align-items: center; gap: 6px; color: #aaa; text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 14px; transition: all .15s; }
 .nav-link:hover { color: white; background: #ffffff15; }

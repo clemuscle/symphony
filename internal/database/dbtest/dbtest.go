@@ -20,7 +20,7 @@ func Open(t *testing.T) *database.DB {
 	if os.Getenv("SYMPHONY_TEST_DB") != "1" {
 		t.Skip("SYMPHONY_TEST_DB=1 pour tester contre PostgreSQL")
 	}
-	db, err := database.Connect()
+	db, err := database.Connect(database.EnvDSN())
 	if err != nil {
 		t.Fatal(err)
 	}

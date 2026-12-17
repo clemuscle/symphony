@@ -16,10 +16,13 @@ describe("{{SERVICE_NAME}} API", () => {
     expect(res.body.status).toBe("running");
   });
 
-  test("GET /metrics — expose les métriques Prometheus", async () => {
+  test("GET /metrics — compte les requêtes par code (pas /healthz), avec leur durée", async () => {
+    await request(app).get("/");
+    await request(app).get("/healthz");
     const res = await request(app).get("/metrics");
     expect(res.statusCode).toBe(200);
-    expect(res.text).toContain("http_requests_total");
+    expect(res.text).toMatch(/http_requests_total\{method="GET",code="200"\} \d+/);
+    expect(res.text).toContain("http_request_duration_seconds_bucket");
   });
 });
 

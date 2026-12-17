@@ -50,5 +50,10 @@ spec:
       when: { metrics: true }
     - path: deploy/chart
       when: { helm_chart: true }
+  # Métriques Prometheus (fiche : symphony.io/metrics-path) : scrutées sur
+  # Kubernetes, lues par la page du projet
+  metrics:
+    path: "{{params.metrics_path}}"
+    when: { metrics: true }
   kubernetes:
     helm: deploy/chart

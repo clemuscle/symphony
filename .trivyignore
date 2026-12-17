@@ -1,0 +1,4 @@
+# Faux positifs vérifiés (lu par Trivy par défaut ; ce format ne permet pas de cibler un chemin).
+# KSV-0109 : la seule ConfigMap du chart porte le bootstrap, qui ne contient que des références
+# secret://, jamais de valeur (règle de CLAUDE.md « Jamais de secret dans un fichier »).
+KSV-0109

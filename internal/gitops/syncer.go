@@ -26,11 +26,13 @@ type ProjectRef struct {
 // projet créé par Symphony a la sienne (catalog-info.yaml) dans son repo, et
 // son équipe la modifie comme le reste de son code. Le SCM de chaque projet
 // est résolu à chaque appel : le Syncer suit les rechargements de configuration.
+// ReloadInterval : relecture des fiches des projets et du repo de stacks
+const ReloadInterval = 15 * time.Second
+
 type Syncer struct {
 	providers *provider.Registry
 	store     *catalogue.Store
 	projects  func() ([]ProjectRef, error)
-	interval  time.Duration
 
 	syncMu sync.Mutex // une synchronisation à la fois, sinon une ancienne pourrait écraser une récente
 
@@ -82,7 +84,6 @@ func NewSyncer(providers *provider.Registry, store *catalogue.Store, projects fu
 		store:     store,
 		projects:  projects,
 		file:      file,
-		interval:  15 * time.Second,
 	}
 }
 
@@ -104,9 +105,9 @@ func (s *Syncer) File() string {
 }
 
 func (s *Syncer) Start() {
-	slog.Info("catalogue : lecture des fiches des projets", "fichier", s.File(), "interval", s.interval)
+	slog.Info("catalogue : lecture des fiches des projets", "fichier", s.File(), "interval", ReloadInterval)
 	s.sync()
-	ticker := time.NewTicker(s.interval)
+	ticker := time.NewTicker(ReloadInterval)
 	for range ticker.C {
 		s.sync()
 	}

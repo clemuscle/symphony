@@ -15,14 +15,35 @@ spec:
   template:
     metadata: {labels: {app: postgres}}
     spec:
+      # Non root (uid 70 = postgres dans l'image alpine), racine en lecture seule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: postgres
           image: postgres:16-alpine
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           env:
             - {name: POSTGRES_USER, value: symphony}
             - {name: POSTGRES_DB, value: symphony}
             - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: symphony, key: DB_PASSWORD}}}
+            # Sous-dossier : initdb le crée lui-même, avec le bon propriétaire
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
           ports: [{containerPort: 5432}]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
 ---
 apiVersion: v1
 kind: Service
